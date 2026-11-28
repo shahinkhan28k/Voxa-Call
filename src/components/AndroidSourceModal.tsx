@@ -24,6 +24,8 @@ interface ReleaseInfo {
   versionCode: number;
   minSdk: number;
   targetSdk: number;
+  apkFileName?: string;
+  aabFileName?: string;
   apkReady: boolean;
   apkSizeBytes: number;
   aabReady: boolean;
@@ -148,7 +150,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 Voxa Android (.APK) &amp; Google Play Store (.AAB) Downloads
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Connected to {RENDER_BACKEND_ORIGIN} ({releaseInfo?.packageName || 'com.claro.messenger'} · v{releaseInfo?.versionName || '1.3.0'} · Target SDK {releaseInfo?.targetSdk || 35})
+                Connected to {RENDER_BACKEND_ORIGIN} ({releaseInfo?.packageName || 'com.claro.messenger'} · v{releaseInfo?.versionName || '1.3.1'} · Target SDK {releaseInfo?.targetSdk || 35})
               </p>
             </div>
           </div>
@@ -186,22 +188,26 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                   ) : null}
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  Self-contained installable Voxa Android package (<span className="font-mono">voxa-v1.3.0.apk</span>) with global anti-screenshot &amp; screen-share lock, role delegation, permanent avatars, maintenance lock, mobile contact sync, and S26 Ultra HD video.
+                  Self-contained installable Voxa Android package (<span className="font-mono">{releaseInfo?.apkFileName || 'voxa-v1.3.1.apk'}</span>) with fixed DEX launch verification, Phone OTP login, Voxa 3D branding, and HD audio/video calling.
                 </p>
               </div>
               <button
                 type="button"
                 disabled={downloadingType !== null}
                 onClick={() =>
-                  void triggerBinaryDownload('/api/download-apk', 'voxa-v1.3.0.apk', 'apk')
+                  void triggerBinaryDownload(
+                    '/api/download-apk',
+                    releaseInfo?.apkFileName || 'voxa-v1.3.1.apk',
+                    'apk'
+                  )
                 }
                 className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
               >
                 <Download className="w-4 h-4" />
                 <span>
                   {downloadingType === 'apk'
-                    ? 'Downloading voxa-v1.3.0.apk...'
-                    : 'Download APK (voxa-v1.3.0.apk)'}
+                    ? `Downloading ${releaseInfo?.apkFileName || 'voxa-v1.3.1.apk'}...`
+                    : `Download APK (${releaseInfo?.apkFileName || 'voxa-v1.3.1.apk'})`}
                 </span>
               </button>
             </div>
@@ -221,22 +227,26 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                   ) : null}
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  Signed Android App Bundle (<span className="font-mono">voxa-v1.3.0.aab</span>) validated for Target SDK 35 with FLAG_SECURE screen lock, Voxa 3D branding, mobile contacts sync, admin controls, and updated Firebase config. Upload directly in Google Play Console.
+                  Signed Android App Bundle (<span className="font-mono">{releaseInfo?.aabFileName || 'voxa-v1.3.1.aab'}</span>) validated for Target SDK 35 with fixed DEX bytecode, Voxa 3D branding, Phone OTP login, and updated Firebase config. Upload directly in Google Play Console.
                 </p>
               </div>
               <button
                 type="button"
                 disabled={downloadingType !== null}
                 onClick={() =>
-                  void triggerBinaryDownload('/api/download-aab', 'voxa-v1.3.0.aab', 'aab')
+                  void triggerBinaryDownload(
+                    '/api/download-aab',
+                    releaseInfo?.aabFileName || 'voxa-v1.3.1.aab',
+                    'aab'
+                  )
                 }
                 className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
               >
                 <Download className="w-4 h-4" />
                 <span>
                   {downloadingType === 'aab'
-                    ? 'Downloading voxa-v1.3.0.aab...'
-                    : 'Download Play Store AAB (voxa-v1.3.0.aab)'}
+                    ? `Downloading ${releaseInfo?.aabFileName || 'voxa-v1.3.1.aab'}...`
+                    : `Download Play Store AAB (${releaseInfo?.aabFileName || 'voxa-v1.3.1.aab'})`}
                 </span>
               </button>
             </div>
