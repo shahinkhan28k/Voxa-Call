@@ -52,6 +52,7 @@ import {
   X,
 } from 'lucide-react';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { extractPhoneFromInternalEmail, isInternalPhoneAuthEmail } from './lib/authHelpers';
 import { resolveWsUrl } from './lib/backend';
 import {
   buildInviteSmsUrl,
@@ -90,7 +91,7 @@ import type {
 import { ADMIN_EMAIL, VALIDATION_LIMITS } from './types';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AndroidSourceModal } from './components/AndroidSourceModal';
-import { AuthView } from './components/AuthView';
+import { AuthView, PendingProfileMeta } from './components/AuthView';
 import { Avatar } from './components/Avatar';
 import { CallOverlay, preloadIceServers } from './components/CallOverlay';
 import { ChatWindow } from './components/ChatWindow';
@@ -120,7 +121,15 @@ function resolveActiveStatus(
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [pendingMeta, setPendingMeta] = useState<{ fullName?: string; username?: string }>({});
+  const [authRefreshTick, setAuthRefreshTick] = useState(0);
+  const [pendingMeta, setPendingMeta] = useState<PendingProfileMeta>(() => {
+    try {
+      const raw = localStorage.getItem('voxa_pending_meta');
+      return raw ? (JSON.parse(raw) as PendingProfileMeta) : {};
+    } catch {
+      return {};
+    }
+  });
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     return (localStorage.getItem('voxa_theme') ?? localStorage.getItem('claro_theme')) === 'dark';
@@ -309,9 +318,16 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  const isVerifiedSession = Boolean(
-    firebaseUser && (firebaseUser.emailVerified || firebaseUser.phoneNumber)
-  );
+  const isVerifiedSession = useMemo(() => {
+    void authRefreshTick;
+    if (!firebaseUser) return false;
+    const emailVerifiedNow = Boolean(firebaseUser.emailVerified || auth.currentUser?.emailVerified);
+    return (
+      emailVerifiedNow ||
+      Boolean(firebaseUser.phoneNumber) ||
+      isInternalPhoneAuthEmail(firebaseUser.email)
+    );
+  }, [firebaseUser, authRefreshTick]);
 
   // Automatically sync Web Push subscription when signed in & permission granted
   useEffect(() => {
@@ -347,32 +363,69 @@ export default function App() {
         const snap = await getDoc(userRef);
         const cachedAvatar = localStorage.getItem(`voxa_avatar_${firebaseUser.uid}`) || '';
 
+        let storedMeta: PendingProfileMeta = {};
+        try {
+          const rawMeta = localStorage.getItem('voxa_pending_meta');
+          if (rawMeta) storedMeta = JSON.parse(rawMeta) as PendingProfileMeta;
+        } catch {
+          // Ignore malformed local metadata
+        }
+        const mergedMeta: PendingProfileMeta = {
+          fullName: pendingMeta.fullName || storedMeta.fullName,
+          username: pendingMeta.username || storedMeta.username,
+          birthYear: pendingMeta.birthYear ?? storedMeta.birthYear,
+          profilePicture: pendingMeta.profilePicture || storedMeta.profilePicture,
+          phoneNumber: pendingMeta.phoneNumber || storedMeta.phoneNumber,
+        };
+
+        const isPhoneAuth = isInternalPhoneAuthEmail(firebaseUser.email);
+        const resolvedEmail = isPhoneAuth ? '' : (firebaseUser.email || '');
+        const resolvedPhone =
+          mergedMeta.phoneNumber ||
+          firebaseUser.phoneNumber ||
+          extractPhoneFromInternalEmail(firebaseUser.email) ||
+          '';
+        const validBirthYear =
+          typeof mergedMeta.birthYear === 'number' &&
+          Number.isInteger(mergedMeta.birthYear) &&
+          mergedMeta.birthYear >= 1900 &&
+          mergedMeta.birthYear <= 2025
+            ? mergedMeta.birthYear
+            : undefined;
+
         if (!snap.exists()) {
           const defaultName =
-            pendingMeta.fullName ||
+            mergedMeta.fullName ||
             firebaseUser.displayName ||
-            firebaseUser.email?.split('@')[0] ||
+            (isPhoneAuth ? resolvedPhone : firebaseUser.email?.split('@')[0]) ||
             'Voxa User';
           const baseUser =
-            pendingMeta.username ||
-            firebaseUser.email?.split('@')[0] ||
+            mergedMeta.username ||
+            (isPhoneAuth
+              ? `voxa_${resolvedPhone.replace(/[^0-9]/g, '').slice(-8)}`
+              : firebaseUser.email?.split('@')[0]) ||
             `user_${firebaseUser.uid.slice(0, 6)}`;
           const cleanUsername = sanitizeUsername(baseUser, firebaseUser.uid);
-          const initialAvatar = cachedAvatar || firebaseUser.photoURL || '';
+          const initialAvatar =
+            mergedMeta.profilePicture || cachedAvatar || firebaseUser.photoURL || '';
+          if (initialAvatar) {
+            localStorage.setItem(`voxa_avatar_${firebaseUser.uid}`, initialAvatar);
+          }
 
           await setDoc(userRef, {
             uid: firebaseUser.uid,
             fullName: defaultName.slice(0, VALIDATION_LIMITS.NAME_MAX),
             username: cleanUsername,
-            email: firebaseUser.email || '',
-            phoneNumber: firebaseUser.phoneNumber || '',
+            email: resolvedEmail,
+            phoneNumber: resolvedPhone,
+            ...(validBirthYear !== undefined ? { birthYear: validBirthYear } : {}),
             profilePicture: initialAvatar,
             about: 'Available on Voxa',
             onlineStatus: 'online',
             lastSeen: serverTimestamp(),
             accountStatus: 'active',
-            showEmail: Boolean(firebaseUser.email),
-            showPhone: Boolean(firebaseUser.phoneNumber),
+            showEmail: Boolean(resolvedEmail),
+            showPhone: Boolean(resolvedPhone),
             showOnlineStatus: true,
             readReceipts: true,
             notificationsEnabled: true,
@@ -392,15 +445,25 @@ export default function App() {
             onlineStatus: 'online',
             lastSeen: serverTimestamp(),
             accountStatus: 'active',
-            discoverableEmail: (firebaseUser.email || '').toLowerCase(),
-            discoverablePhone: firebaseUser.phoneNumber || '',
+            discoverableEmail: resolvedEmail.toLowerCase(),
+            discoverablePhone: resolvedPhone,
             publicKeyJwk: keyResult.publicKeyJwkString,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+          localStorage.removeItem('voxa_pending_meta');
         } else {
           const existing = snap.data() as UserPrivate;
-          const persistedAvatar = existing.profilePicture || cachedAvatar || firebaseUser.photoURL || '';
+          const existingEmail = isInternalPhoneAuthEmail(existing.email)
+            ? ''
+            : existing.email || resolvedEmail;
+          const existingPhone = existing.phoneNumber || resolvedPhone;
+          const persistedAvatar =
+            existing.profilePicture ||
+            mergedMeta.profilePicture ||
+            cachedAvatar ||
+            firebaseUser.photoURL ||
+            '';
           if (persistedAvatar) {
             localStorage.setItem(`voxa_avatar_${firebaseUser.uid}`, persistedAvatar);
           }
@@ -420,6 +483,16 @@ export default function App() {
           if (!existing.profilePicture && persistedAvatar) {
             userUpdates.profilePicture = persistedAvatar;
           }
+          if (validBirthYear !== undefined && !existing.birthYear) {
+            userUpdates.birthYear = validBirthYear;
+          }
+          if (isInternalPhoneAuthEmail(existing.email)) {
+            userUpdates.email = '';
+            if (existingPhone && !existing.phoneNumber) {
+              userUpdates.phoneNumber = existingPhone;
+              userUpdates.showPhone = true;
+            }
+          }
           await updateDoc(userRef, userUpdates);
 
           const dirSnap = await getDoc(dirRef);
@@ -435,9 +508,8 @@ export default function App() {
               lastSeen: serverTimestamp(),
               accountStatus: existing.accountStatus || 'active',
               discoverableEmail:
-                existing.showEmail !== false ? (existing.email || firebaseUser.email || '').toLowerCase() : '',
-              discoverablePhone:
-                existing.showPhone !== false ? existing.phoneNumber || firebaseUser.phoneNumber || '' : '',
+                existing.showEmail !== false ? existingEmail.toLowerCase() : '',
+              discoverablePhone: existing.showPhone !== false ? existingPhone : '',
               publicKeyJwk: keyResult.publicKeyJwkString,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
@@ -454,9 +526,8 @@ export default function App() {
               onlineStatus: initialOnline,
               lastSeen: serverTimestamp(),
               discoverableEmail:
-                existing.showEmail !== false ? (existing.email || firebaseUser.email || '').toLowerCase() : '',
-              discoverablePhone:
-                existing.showPhone !== false ? existing.phoneNumber || firebaseUser.phoneNumber || '' : '',
+                existing.showEmail !== false ? existingEmail.toLowerCase() : '',
+              discoverablePhone: existing.showPhone !== false ? existingPhone : '',
               publicKeyJwk: keyResult.publicKeyJwkString,
               updatedAt: serverTimestamp(),
             };
@@ -465,6 +536,7 @@ export default function App() {
             }
             await updateDoc(dirRef, dirUpdates);
           }
+          localStorage.removeItem('voxa_pending_meta');
         }
 
         // Bootstrap primary admin role record if main admin signed in
@@ -2079,6 +2151,8 @@ export default function App() {
         updateDoc(doc(db, 'users', firebaseUser.uid), offlinePayload).catch(() => {}),
       ]);
     }
+    localStorage.removeItem('voxa_pending_meta');
+    setPendingMeta({});
     await signOut(auth);
   };
 
@@ -2107,8 +2181,22 @@ export default function App() {
   }
 
   if (!firebaseUser || !isVerifiedSession) {
-    return <AuthView onPendingProfileMeta={setPendingMeta} />;
+    return (
+      <AuthView
+        onPendingProfileMeta={setPendingMeta}
+        onVerifiedRefresh={() => {
+          if (auth.currentUser) {
+            setFirebaseUser(auth.currentUser);
+          }
+          setAuthRefreshTick((n) => n + 1);
+        }}
+      />
+    );
   }
+
+  const safeAuthLabel = isInternalPhoneAuthEmail(firebaseUser.email)
+    ? extractPhoneFromInternalEmail(firebaseUser.email)
+    : firebaseUser.email;
 
   if (userProfile?.accountStatus === 'suspended') {
     return (
@@ -2137,7 +2225,7 @@ export default function App() {
       <>
         <ScreenPrivacyGuard
           enabled={screenProtectionEnabled}
-          userLabel={userProfile?.username || firebaseUser.email || firebaseUser.uid}
+          userLabel={userProfile?.username || safeAuthLabel || firebaseUser.uid}
         />
         <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B1120] p-6">
           <div className="max-w-md w-full rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-slate-900 p-7 text-center space-y-4 shadow-lg">
@@ -2168,7 +2256,7 @@ export default function App() {
       <>
         <ScreenPrivacyGuard
           enabled={screenProtectionEnabled}
-          userLabel={userProfile?.username || firebaseUser.email || firebaseUser.uid}
+          userLabel={userProfile?.username || safeAuthLabel || firebaseUser.uid}
         />
         <AdminDashboard
           currentUid={firebaseUser.uid}
@@ -2211,7 +2299,7 @@ export default function App() {
     <div className="h-screen flex flex-col lg:flex-row bg-white dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 overflow-hidden">
       <ScreenPrivacyGuard
         enabled={screenProtectionEnabled}
-        userLabel={userProfile?.username || firebaseUser.email || firebaseUser.uid}
+        userLabel={userProfile?.username || safeAuthLabel || firebaseUser.uid}
       />
       {/* Desktop Left Navigation Rail (Strictly 4 Primary Sections) */}
       <aside className="hidden lg:flex flex-col justify-between w-20 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 py-5 items-center shrink-0">
@@ -3144,6 +3232,7 @@ export default function App() {
                   </div>
                   <div className="text-xs font-mono text-slate-500 truncate">
                     @{userProfile?.username}
+                    {userProfile?.birthYear ? ` · Born ${userProfile.birthYear}` : ''}
                   </div>
                   <button
                     type="button"

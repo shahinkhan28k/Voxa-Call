@@ -196,7 +196,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 Voxa Android (.APK) &amp; Google Play Store (.AAB) Downloads
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Connected to {RENDER_BACKEND_ORIGIN} ({releaseInfo?.packageName || 'com.claro.messenger'} · v{releaseInfo?.versionName || '1.3.2'} · Target SDK {releaseInfo?.targetSdk || 35})
+                Connected to {RENDER_BACKEND_ORIGIN} ({releaseInfo?.packageName || 'com.claro.messenger'} · v{releaseInfo?.versionName || '1.3.3'} · Target SDK {releaseInfo?.targetSdk || 35})
               </p>
             </div>
           </div>
@@ -241,7 +241,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                   ) : null}
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  Self-contained installable Voxa Android package (<span className="font-mono">{releaseInfo?.apkFileName || 'voxa-v1.3.2.apk'}</span>) with native FLAG_SECURE screenshot/screen-share lock, background call ringing, hardware Back navigation, and fast HD calling.
+                  Self-contained installable Voxa Android package (<span className="font-mono">{releaseInfo?.apkFileName || 'voxa-v1.3.3.apk'}</span>) with native FLAG_SECURE screenshot/screen-share lock, background call ringing, hardware Back navigation, and fast HD calling.
                 </p>
               </div>
               <button
@@ -250,7 +250,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 onClick={() =>
                   void triggerBinaryDownload(
                     '/api/download-apk',
-                    releaseInfo?.apkFileName || 'voxa-v1.3.2.apk',
+                    releaseInfo?.apkFileName || 'voxa-v1.3.3.apk',
                     'apk'
                   )
                 }
@@ -259,8 +259,8 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 <Download className="w-4 h-4" />
                 <span>
                   {downloadingType === 'apk'
-                    ? `Downloading ${releaseInfo?.apkFileName || 'voxa-v1.3.2.apk'}...`
-                    : `Download APK (${releaseInfo?.apkFileName || 'voxa-v1.3.2.apk'})`}
+                    ? `Downloading ${releaseInfo?.apkFileName || 'voxa-v1.3.3.apk'}...`
+                    : `Download APK (${releaseInfo?.apkFileName || 'voxa-v1.3.3.apk'})`}
                 </span>
               </button>
             </div>
@@ -280,7 +280,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                   ) : null}
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  Signed Android App Bundle (<span className="font-mono">{releaseInfo?.aabFileName || 'voxa-v1.3.2.aab'}</span>) validated for Target SDK 35 with native FLAG_SECURE protection, background call alerts, solid-blue Voxa branding, and Phone OTP login.
+                  Signed Android App Bundle (<span className="font-mono">{releaseInfo?.aabFileName || 'voxa-v1.3.3.aab'}</span>) validated for Target SDK 35 with native FLAG_SECURE protection, background call alerts, solid-blue Voxa branding, and manual Gmail/Phone sign-up &amp; usage guide.
                 </p>
               </div>
               <button
@@ -289,7 +289,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 onClick={() =>
                   void triggerBinaryDownload(
                     '/api/download-aab',
-                    releaseInfo?.aabFileName || 'voxa-v1.3.2.aab',
+                    releaseInfo?.aabFileName || 'voxa-v1.3.3.aab',
                     'aab'
                   )
                 }
@@ -298,8 +298,8 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 <Download className="w-4 h-4" />
                 <span>
                   {downloadingType === 'aab'
-                    ? `Downloading ${releaseInfo?.aabFileName || 'voxa-v1.3.2.aab'}...`
-                    : `Download Play Store AAB (${releaseInfo?.aabFileName || 'voxa-v1.3.2.aab'})`}
+                    ? `Downloading ${releaseInfo?.aabFileName || 'voxa-v1.3.3.aab'}...`
+                    : `Download Play Store AAB (${releaseInfo?.aabFileName || 'voxa-v1.3.3.aab'})`}
                 </span>
               </button>
             </div>

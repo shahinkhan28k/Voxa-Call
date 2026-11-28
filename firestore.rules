@@ -28,7 +28,12 @@ service cloud.firestore {
     function isVerifiedUser() {
       return isSignedIn() && (
         request.auth.token.email_verified == true ||
-        request.auth.token.phone_number != null
+        request.auth.token.phone_number != null ||
+        (
+          request.auth.token.firebase.sign_in_provider == 'password' &&
+          request.auth.token.email is string &&
+          request.auth.token.email.matches('^phone\\.[0-9]{7,15}@voxa\\.phone$')
+        )
       );
     }
 
@@ -76,7 +81,7 @@ service cloud.firestore {
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'fullName', 'username', 'accountStatus', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'uid', 'fullName', 'username', 'email', 'phoneNumber', 'profilePicture',
+          'uid', 'fullName', 'username', 'email', 'phoneNumber', 'birthYear', 'profilePicture',
           'about', 'onlineStatus', 'lastSeen', 'accountStatus', 'showEmail',
           'showPhone', 'showOnlineStatus', 'readReceipts', 'notificationsEnabled',
           'lowDataMode', 'publicKeyJwk', 'createdAt', 'updatedAt'
@@ -89,6 +94,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp
         && isOptString(data, 'email', 160)
         && isOptString(data, 'phoneNumber', 32)
+        && isOptInt(data, 'birthYear', 1900, 2025)
         && isOptString(data, 'profilePicture', 32000)
         && isOptString(data, 'about', 240)
         && (!( 'onlineStatus' in data ) || data.onlineStatus in ['online', 'offline', 'away'])
@@ -333,7 +339,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isOwner(userId) && incoming().accountStatus == existing().accountStatus && (
-            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'username', 'profilePicture', 'about', 'email', 'phoneNumber', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'username', 'birthYear', 'profilePicture', 'about', 'email', 'phoneNumber', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['onlineStatus', 'lastSeen', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['showEmail', 'showPhone', 'showOnlineStatus', 'readReceipts', 'notificationsEnabled', 'lowDataMode', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['publicKeyJwk', 'updatedAt'])

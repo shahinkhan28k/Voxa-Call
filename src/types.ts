@@ -29,6 +29,7 @@ export interface UserPrivate {
   username: string;
   email?: string;
   phoneNumber?: string;
+  birthYear?: number;
   profilePicture?: string;
   about?: string;
   onlineStatus?: OnlineStatus;
