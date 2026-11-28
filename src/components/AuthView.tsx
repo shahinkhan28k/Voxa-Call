@@ -91,9 +91,26 @@ export const AuthView: React.FC<AuthViewProps> = ({ onPendingProfileMeta }) => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [providerHelp, setProviderHelp] = useState<string | null>(null);
-  const [needsEmailVerify, setNeedsEmailVerify] = useState(false);
+  const [needsEmailVerify, setNeedsEmailVerify] = useState(() =>
+    Boolean(auth.currentUser && !auth.currentUser.emailVerified && !auth.currentUser.phoneNumber)
+  );
 
   const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
+
+  const resetRecaptcha = () => {
+    if (recaptchaRef.current) {
+      try {
+        recaptchaRef.current.clear();
+      } catch {
+        // Ignore clear errors if widget was already torn down
+      }
+      recaptchaRef.current = null;
+    }
+    const container = document.getElementById('recaptcha-container');
+    if (container) {
+      container.innerHTML = '';
+    }
+  };
 
   useEffect(() => {
     getRedirectResult(auth).catch((err: unknown) => {
@@ -101,12 +118,15 @@ export const AuthView: React.FC<AuthViewProps> = ({ onPendingProfileMeta }) => {
       setErrorMsg(msg);
     });
     return () => {
-      if (recaptchaRef.current) {
-        recaptchaRef.current.clear();
-        recaptchaRef.current = null;
-      }
+      resetRecaptcha();
     };
   }, []);
+
+  useEffect(() => {
+    if (authMode !== 'phone') {
+      resetRecaptcha();
+    }
+  }, [authMode]);
 
   const handleGoogleSignIn = async () => {
     setErrorMsg(null);
@@ -221,37 +241,71 @@ export const AuthView: React.FC<AuthViewProps> = ({ onPendingProfileMeta }) => {
 
     try {
       const cleanName = fullName.trim();
-      if (!cleanName) {
-        setErrorMsg('Please enter your full name.');
-        setLoading(false);
-        return;
-      }
-      const digits = phoneNumber.replace(/[^0-9]/g, '');
+      const rawTrimmed = phoneNumber.trim();
+      const digits = rawTrimmed.replace(/[^0-9]/g, '');
       if (digits.length < 6) {
         setErrorMsg('Enter a valid mobile number.');
         setLoading(false);
         return;
       }
 
-      onPendingProfileMeta({ fullName: cleanName, username: username.trim() || undefined });
-
-      if (!recaptchaRef.current) {
-        recaptchaRef.current = new RecaptchaVerifier(auth, 'recaptcha-container', {
-          size: 'invisible',
-        });
+      const countryDigits = countryCode.replace(/[^0-9]/g, '');
+      let fullE164 = '';
+      if (rawTrimmed.startsWith('+')) {
+        fullE164 = `+${digits}`;
+      } else if (
+        countryDigits &&
+        digits.startsWith(countryDigits) &&
+        digits.length >= countryDigits.length + 6
+      ) {
+        fullE164 = `+${digits}`;
+      } else {
+        const localDigits = digits.replace(/^0+/, '');
+        fullE164 = `${countryCode}${localDigits}`;
       }
 
-      const localDigits = digits.startsWith('0') ? digits.slice(1) : digits;
-      const fullE164 = `${countryCode}${localDigits}`;
+      if (!/^\+[1-9]\d{6,14}$/.test(fullE164)) {
+        setErrorMsg('Enter a valid mobile number with country code (e.g. +8801712345678).');
+        setLoading(false);
+        return;
+      }
+
+      onPendingProfileMeta({
+        fullName: cleanName || undefined,
+        username: username.trim() || undefined,
+      });
+
+      resetRecaptcha();
+      recaptchaRef.current = new RecaptchaVerifier(auth, 'recaptcha-container', {
+        size: 'invisible',
+      });
+
       const confirmation = await signInWithPhoneNumber(auth, fullE164, recaptchaRef.current);
       setConfirmationResult(confirmation);
       setInfoMsg(`SMS verification code sent to ${fullE164}.`);
     } catch (err: unknown) {
+      resetRecaptcha();
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/operation-not-allowed') {
         setProviderHelp(
           'Phone SMS authentication is not enabled in your Firebase Console yet. Open Firebase Console -> Authentication -> Sign-in method -> Enable Phone, or use Continue with Google above.'
         );
+      } else if (code === 'auth/invalid-app-credential' || code === 'auth/captcha-check-failed') {
+        setProviderHelp(
+          `reCAPTCHA verification failed for ${window.location.hostname}. Confirm this domain is listed under Firebase Console -> Authentication -> Settings -> Authorized domains, disable any reCAPTCHA/ad blocker, and try again.`
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        setProviderHelp(
+          `Domain ${window.location.hostname} is not authorized in Firebase Console -> Authentication -> Settings -> Authorized domains.`
+        );
+      } else if (code === 'auth/billing-not-enabled' || code === 'auth/quota-exceeded') {
+        setProviderHelp(
+          'Firebase SMS quota/billing is required for live SMS delivery, or add test phone numbers + OTP codes under Firebase Console -> Authentication -> Sign-in method -> Phone -> Phone numbers for testing.'
+        );
+      } else if (code === 'auth/invalid-phone-number') {
+        setErrorMsg('Invalid mobile number format. Select the country code or enter +880... format.');
+      } else if (code === 'auth/too-many-requests') {
+        setErrorMsg('Too many OTP attempts. Please wait a few minutes and try again.');
       } else {
         setErrorMsg(err instanceof Error ? err.message : 'Could not send SMS OTP.');
       }
@@ -264,14 +318,22 @@ export const AuthView: React.FC<AuthViewProps> = ({ onPendingProfileMeta }) => {
     e.preventDefault();
     if (!confirmationResult) return;
     setErrorMsg(null);
+    setProviderHelp(null);
     setLoading(true);
     try {
       const cred = await confirmationResult.confirm(otpCode.trim());
       if (fullName.trim()) {
         await updateProfile(cred.user, { displayName: fullName.trim() });
       }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Invalid verification code.');
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/invalid-verification-code') {
+        setErrorMsg('The 6-digit verification code is incorrect. Please check and try again.');
+      } else if (code === 'auth/code-expired') {
+        setErrorMsg('This verification code has expired. Tap "Change phone number" to request a new code.');
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : 'Invalid verification code.');
+      }
     } finally {
       setLoading(false);
     }
@@ -629,11 +691,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ onPendingProfileMeta }) => {
                     <>
                       <div>
                         <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                          Full Name
+                          Full Name <span className="text-slate-400 font-normal">(optional if existing account)</span>
                         </label>
                         <input
                           type="text"
-                          required
                           maxLength={100}
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
@@ -662,9 +723,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ onPendingProfileMeta }) => {
                             <input
                               type="tel"
                               required
+                              autoComplete="tel"
                               value={phoneNumber}
                               onChange={(e) => setPhoneNumber(e.target.value)}
-                              placeholder="5550192834"
+                              placeholder="01712345678 or +880..."
                               className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                             />
                           </div>
@@ -686,10 +748,12 @@ export const AuthView: React.FC<AuthViewProps> = ({ onPendingProfileMeta }) => {
                         </label>
                         <input
                           type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
                           required
                           maxLength={6}
                           value={otpCode}
-                          onChange={(e) => setOtpCode(e.target.value)}
+                          onChange={(e) => setOtpCode(e.target.value.replace(/[^0-9]/g, ''))}
                           placeholder="123456"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-sm font-mono tracking-widest text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                         />
@@ -704,8 +768,11 @@ export const AuthView: React.FC<AuthViewProps> = ({ onPendingProfileMeta }) => {
                       <button
                         type="button"
                         onClick={() => {
+                          resetRecaptcha();
                           setConfirmationResult(null);
                           setOtpCode('');
+                          setErrorMsg(null);
+                          setInfoMsg(null);
                         }}
                         className="w-full text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
                       >

@@ -1075,7 +1075,8 @@ export default function App() {
         if (pureDigits.startsWith('0') && pureDigits.length >= 7) {
           phoneCandidateSet.add(`+88${pureDigits}`);
           phoneCandidateSet.add(`88${pureDigits}`);
-          phoneCandidateSet.add(`+880${pureDigits}`);
+          phoneCandidateSet.add(`+880${pureDigits.slice(1)}`);
+          phoneCandidateSet.add(pureDigits.slice(1));
         }
         if (pureDigits.startsWith('880') && pureDigits.length >= 9) {
           phoneCandidateSet.add(`+${pureDigits}`);
