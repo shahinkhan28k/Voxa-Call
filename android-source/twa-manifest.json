@@ -1,0 +1,17 @@
+{
+  "packageId": "com.claro.messenger",
+  "host": "claro-calls.onrender.com",
+  "name": "Voxa",
+  "launcherName": "Voxa",
+  "display": "standalone",
+  "themeColor": "#0F172A",
+  "navigationColor": "#091326",
+  "backgroundColor": "#091326",
+  "startUrl": "/",
+  "iconUrl": "https://claro-calls.onrender.com/pwa-512x512.png",
+  "maskableIconUrl": "https://claro-calls.onrender.com/pwa-maskable-512x512.png",
+  "appVersionName": "1.3.0",
+  "appVersionCode": 13,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli"
+}
