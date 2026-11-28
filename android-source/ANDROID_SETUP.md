@@ -1,8 +1,8 @@
-# Voxa Android (v1.3.0 · versionCode 13) — Play Store AAB, APK & Folder Guide
+# Voxa Android (v1.3.4 · versionCode 17) — Play Store AAB, APK & Folder Guide
 
 ## Exact Folder Locations (Where to Place & Find Files)
 1. **Place your Firebase config file here:**
-   - `android-source/app/google-services.json` (from Firebase project `gen-lang-client-0680614709`)
+   - `android-source/app/google-services.json` (from Firebase project `ai-studio-applet-webapp-22060`)
 2. **Place your release signing keystore here (never commit to Git):**
    - `android-source/app/voxa-release.jks`
 3. **Generated APK & AAB output folders (after building):**
@@ -14,7 +14,7 @@
 
 ## Method A: Native Android Project (Kotlin + Jetpack Compose)
 1. Open the extracted `android-source/` folder in **Android Studio**.
-2. Download `google-services.json` from Firebase Console (`gen-lang-client-0680614709` / `com.claro.app`) and place it in `android-source/app/google-services.json`.
+2. Download `google-services.json` from Firebase Console (`ai-studio-applet-webapp-22060` / `com.claro.app`) and place it in `android-source/app/google-services.json`.
 3. In Firebase Console -> **Authentication -> Sign-in method**, enable **Google**, **Email/Password**, and **Phone** (add your SHA-1 / SHA-256 fingerprint).
 4. Build APK and Play Store AAB from Android Studio (**Build -> Generate Signed Bundle / APK**) or terminal:
    ```bash
@@ -35,7 +35,7 @@
 Because the Voxa web app includes a full Web App Manifest and Service Worker with Web Push call alerts, you can also package it directly into a signed `.aab` and `.apk` using Google's Bubblewrap CLI:
 ```bash
 npm install -g @bubblewrap/cli
-bubblewrap init --manifest="https://claro-calls.onrender.com/manifest.webmanifest"
+bubblewrap init --manifest="https://ais-pre-pmm4sdo3vpxlxnehfyiqbp-166259264476.asia-east1.run.app/manifest.webmanifest"
 bubblewrap build
 ```
 Bubblewrap outputs `app-release-signed.apk` and `app-release-bundle.aab` in the current working folder, ready for Play Console upload.

@@ -11,7 +11,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
-const ADMIN_EMAIL = 'shahenshah5530@gmail.com';
+const ADMIN_EMAIL = 'djskshahin544@gmail.com';
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const VAPID_KEYS_PATH = path.resolve(DATA_DIR, 'vapid-keys.json');
@@ -227,8 +227,6 @@ app.use(['/api', '/uploads'], (req, res, next) => {
     (/^https?:\/\/localhost(:\d+)?$/.test(origin) ||
       /^https:\/\/[a-z0-9\-]+\.run\.app$/.test(origin) ||
       origin === fbOrigin ||
-      origin === 'https://gen-lang-client-0680614709.firebaseapp.com' ||
-      origin === 'https://gen-lang-client-0374037632.firebaseapp.com' ||
       origin === 'https://claro-calls.onrender.com')
   ) {
     res.setHeader('Access-Control-Allow-Origin', origin);
@@ -655,12 +653,12 @@ app.get('/api/android-releases', async (req, res) => {
   res.json({
     appName: 'Voxa',
     packageName: 'com.claro.messenger',
-    versionName: '1.3.3',
-    versionCode: 16,
+    versionName: '1.3.4',
+    versionCode: 17,
     minSdk: 24,
     targetSdk: 35,
-    apkFileName: 'voxa-v1.3.3.apk',
-    aabFileName: 'voxa-v1.3.3.aab',
+    apkFileName: 'voxa-v1.3.4.apk',
+    aabFileName: 'voxa-v1.3.4.aab',
     apkReady: fs.existsSync(apkPath),
     apkSizeBytes: fs.existsSync(apkPath) ? fs.statSync(apkPath).size : 0,
     aabReady: fs.existsSync(aabPath),
@@ -684,7 +682,7 @@ app.get('/api/download-apk', async (req, res) => {
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.3.apk"');
+  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.4.apk"');
   res.sendFile(apkPath);
 });
 
@@ -704,7 +702,7 @@ app.get('/api/download-aab', async (req, res) => {
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', 'application/octet-stream');
-  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.3.aab"');
+  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.4.aab"');
   res.sendFile(aabPath);
 });
 
@@ -716,12 +714,34 @@ async function startServer() {
   const viteKeepAliveWss =
     process.env.NODE_ENV !== 'production' ? new WebSocketServer({ noServer: true }) : null;
 
-  viteKeepAliveWss?.on('connection', (ws) => {
+  viteKeepAliveWss?.on('connection', (ws, req) => {
+    const wsProto = String(req.headers['sec-websocket-protocol'] || '');
+    if (wsProto.includes('vite-ping')) {
+      try {
+        ws.close(1000);
+      } catch {
+        // Ignore close errors
+      }
+      return;
+    }
+
     try {
       ws.send(JSON.stringify({ type: 'connected' }));
     } catch {
       // Ignore send errors on closing socket
     }
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(String(raw)) as { type?: string };
+        if (msg.type === 'ping' && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'ping' }));
+        }
+      } catch {
+        // Ignore non-JSON keepalive frames
+      }
+    });
+
     ws.on('error', () => {});
   });
 
@@ -881,9 +901,34 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
+
+    app.get('/@vite/client', async (req, res, next) => {
+      try {
+        const result = await vite.transformRequest(req.originalUrl || '/@vite/client');
+        if (!result) {
+          next();
+          return;
+        }
+        const fixedCode = result.code
+          .replace(/const serverHost = "[^"]*";/, 'const serverHost = `${importMetaUrl.host}/`;')
+          .replace(/const hmrPort = \d+;/, 'const hmrPort = null;')
+          .replace(/const socketHost = `[^`]+`;/, 'const socketHost = `${importMetaUrl.host}/`;')
+          .replace(
+            /const directSocketHost = "[^"]*";/,
+            'const directSocketHost = `${importMetaUrl.host}/`;'
+          );
+        res.status(200);
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(fixedCode);
+      } catch {
+        next();
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');

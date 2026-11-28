@@ -1,4 +1,6 @@
 import React from 'react';
+import { signOut } from 'firebase/auth';
+import { auth } from '../firebase';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -42,13 +44,29 @@ export class ErrorBoundary extends React.Component<
             <p className="text-sm text-slate-600 dark:text-slate-300 mb-5 break-words">
               {friendly}
             </p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
-            >
-              Reload application
-            </button>
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
+              >
+                Reload application
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await signOut(auth);
+                  } catch {
+                    // Ignore signOut failures
+                  }
+                  window.location.href = '/';
+                }}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              >
+                Sign Out &amp; Reset
+              </button>
+            </div>
           </div>
         </div>
       );

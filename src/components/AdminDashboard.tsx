@@ -88,7 +88,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       (snap) => {
         setUsers(snap.docs.map((d) => d.data() as UserDirectoryEntry));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'userDirectory')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, 'userDirectory');
+      }
     );
 
     const unsubAdmins = onSnapshot(
@@ -106,7 +109,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       (snap) => {
         setReports(snap.docs.map((d) => d.data() as ReportDoc));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'reports')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, 'reports');
+      }
     );
 
     const unsubConfig = onSnapshot(
@@ -123,7 +129,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           setScreenProtectionEnabled(Boolean(cfg.screenProtectionEnabled));
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, 'systemConfig/global')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.GET, 'systemConfig/global');
+      }
     );
 
     return () => {

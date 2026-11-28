@@ -196,7 +196,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 Voxa Android (.APK) &amp; Google Play Store (.AAB) Downloads
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Connected to {RENDER_BACKEND_ORIGIN} ({releaseInfo?.packageName || 'com.claro.messenger'} · v{releaseInfo?.versionName || '1.3.3'} · Target SDK {releaseInfo?.targetSdk || 35})
+                Connected to {typeof window !== 'undefined' ? window.location.origin : RENDER_BACKEND_ORIGIN} ({releaseInfo?.packageName || 'com.claro.messenger'} · v{releaseInfo?.versionName || '1.3.4'} · Target SDK {releaseInfo?.targetSdk || 35})
               </p>
             </div>
           </div>
@@ -280,7 +280,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                   ) : null}
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  Signed Android App Bundle (<span className="font-mono">{releaseInfo?.aabFileName || 'voxa-v1.3.3.aab'}</span>) validated for Target SDK 35 with native FLAG_SECURE protection, background call alerts, solid-blue Voxa branding, and manual Gmail/Phone sign-up &amp; usage guide.
+                  Signed Android App Bundle (<span className="font-mono">{releaseInfo?.aabFileName || 'voxa-v1.3.4.aab'}</span>) validated for Target SDK 35 with native FLAG_SECURE protection, background call alerts, updated Voxa gradient logo &amp; branding, and Google/Gmail/Phone sign-up &amp; usage guide.
                 </p>
               </div>
               <button

@@ -1,17 +1,40 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#154CCA"/>
-  <!-- Crisp minimalist geometric V emblem -->
-  <path d="M144 128 L184 128 L256 266 L328 128 L368 128 L272 308 L240 308 Z" fill="#FFFFFF"/>
-  <path d="M198 128 L228 128 L256 186 L284 128 L314 128 L256 238 Z" fill="#FFFFFF" opacity="0.88"/>
-  <!-- Bold VOXA wordmark -->
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A1433"/>
+      <stop offset="52%" stop-color="#154CCA"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <radialGradient id="topGlow" cx="50%" cy="22%" r="65%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.45"/>
+      <stop offset="65%" stop-color="#1D4ED8" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#0A1433" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="vGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#BAE6FD"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rich multi-tone gradient backdrop -->
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)"/>
+  <rect width="512" height="512" rx="112" fill="url(#topGlow)"/>
+  <rect x="18" y="18" width="476" height="476" rx="96" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="4"/>
+
+  <!-- Centered geometric V emblem inside safe zone -->
+  <path d="M168 122 L206 122 L256 234 L306 122 L344 122 L272 276 L240 276 Z" fill="url(#vGrad)"/>
+  <path d="M214 122 L240 122 L256 164 L272 122 L298 122 L256 212 Z" fill="#38BDF8"/>
+
+  <!-- Crisp VOXA name pill inside safe zone for high legibility -->
+  <rect x="122" y="302" width="268" height="84" rx="22" fill="#081229" fill-opacity="0.55" stroke="#7DD3FC" stroke-opacity="0.45" stroke-width="2.5"/>
   <text
     x="256"
-    y="404"
+    y="362"
     text-anchor="middle"
     fill="#FFFFFF"
-    font-family="Plus Jakarta Sans, Inter, Arial, sans-serif"
-    font-size="78"
-    font-weight="800"
-    letter-spacing="10"
+    font-family="Liberation Sans, DejaVu Sans, Arial, sans-serif"
+    font-size="60"
+    font-weight="700"
+    letter-spacing="8"
   >VOXA</text>
 </svg>

@@ -42,7 +42,7 @@ service cloud.firestore {
     }
 
     function isPrimaryAdmin() {
-      return isSignedIn() && request.auth.token.email == 'shahenshah5530@gmail.com' && request.auth.token.email_verified == true;
+      return isSignedIn() && request.auth.token.email == 'djskshahin544@gmail.com' && request.auth.token.email_verified == true;
     }
 
     function isAdmin() {
@@ -94,7 +94,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp
         && isOptString(data, 'email', 160)
         && isOptString(data, 'phoneNumber', 32)
-        && isOptInt(data, 'birthYear', 1900, 2025)
+        && isOptInt(data, 'birthYear', 1900, 2030)
         && isOptString(data, 'profilePicture', 32000)
         && isOptString(data, 'about', 240)
         && (!( 'onlineStatus' in data ) || data.onlineStatus in ['online', 'offline', 'away'])
@@ -638,7 +638,7 @@ service cloud.firestore {
       allow get: if isValidId(uid) && isSignedIn() && (isOwner(uid) || isStaff());
       allow list: if isStaff();
       allow create: if isValidId(uid)
-        && (isPrimaryAdmin() || (isOwner(uid) && request.auth.token.email == 'shahenshah5530@gmail.com' && request.auth.token.email_verified == true))
+        && (isPrimaryAdmin() || (isOwner(uid) && request.auth.token.email == 'djskshahin544@gmail.com' && request.auth.token.email_verified == true))
         && isValidAdminRole(incoming())
         && incoming().uid == uid
         && incoming().createdAt == request.time;

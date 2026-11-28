@@ -203,6 +203,7 @@ export default function App() {
   const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
   const [savingAvatar, setSavingAvatar] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   // WebSocket & presence refs
   const wsRef = useRef<WebSocket | null>(null);
@@ -389,7 +390,7 @@ export default function App() {
           typeof mergedMeta.birthYear === 'number' &&
           Number.isInteger(mergedMeta.birthYear) &&
           mergedMeta.birthYear >= 1900 &&
-          mergedMeta.birthYear <= 2025
+          mergedMeta.birthYear <= 2030
             ? mergedMeta.birthYear
             : undefined;
 
@@ -406,8 +407,10 @@ export default function App() {
               : firebaseUser.email?.split('@')[0]) ||
             `user_${firebaseUser.uid.slice(0, 6)}`;
           const cleanUsername = sanitizeUsername(baseUser, firebaseUser.uid);
-          const initialAvatar =
+          const rawInitialAvatar =
             mergedMeta.profilePicture || cachedAvatar || firebaseUser.photoURL || '';
+          const initialAvatar =
+            rawInitialAvatar.length <= 32000 ? rawInitialAvatar : '';
           if (initialAvatar) {
             localStorage.setItem(`voxa_avatar_${firebaseUser.uid}`, initialAvatar);
           }
@@ -458,12 +461,14 @@ export default function App() {
             ? ''
             : existing.email || resolvedEmail;
           const existingPhone = existing.phoneNumber || resolvedPhone;
-          const persistedAvatar =
+          const rawPersistedAvatar =
             existing.profilePicture ||
             mergedMeta.profilePicture ||
             cachedAvatar ||
             firebaseUser.photoURL ||
             '';
+          const persistedAvatar =
+            rawPersistedAvatar.length <= 32000 ? rawPersistedAvatar : '';
           if (persistedAvatar) {
             localStorage.setItem(`voxa_avatar_${firebaseUser.uid}`, persistedAvatar);
           }
@@ -750,7 +755,10 @@ export default function App() {
           }
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+      }
     );
 
     const unsubChats = onSnapshot(
@@ -765,7 +773,10 @@ export default function App() {
           });
         setChats(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'chats')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, 'chats');
+      }
     );
 
     const unsubCalls = onSnapshot(
@@ -813,7 +824,10 @@ export default function App() {
           setAutoAcceptCallId(null);
         }
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'calls')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, 'calls');
+      }
     );
 
     const unsubContacts = onSnapshot(
@@ -821,7 +835,10 @@ export default function App() {
       (snap) => {
         setContacts(snap.docs.map((d) => d.data() as ContactDoc));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'contacts')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, 'contacts');
+      }
     );
 
     const unsubBlocked = onSnapshot(
@@ -829,7 +846,10 @@ export default function App() {
       (snap) => {
         setBlockedUsers(snap.docs.map((d) => d.data() as BlockedUserDoc));
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'blockedUsers')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, 'blockedUsers');
+      }
     );
 
     const unsubNotifs = onSnapshot(
@@ -843,7 +863,10 @@ export default function App() {
         }
         setNotifications(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, 'notifications');
+      }
     );
 
     return () => {
@@ -904,7 +927,7 @@ export default function App() {
       } else {
         void focusCallById(paramCallId, paramAutoAccept);
       }
-      window.history.replaceState({}, '', window.location.pathname);
+      window.history.replaceState({ voxaNavDepth: 0 }, '', window.location.pathname);
     }
 
     if (!('serviceWorker' in navigator)) return;
@@ -1491,27 +1514,73 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    const currentState = window.history.state as { voxaNavDepth?: unknown } | null;
+    if (!currentState || typeof currentState.voxaNavDepth !== 'number') {
+      try {
+        window.history.replaceState(
+          { voxaNavDepth: 0 },
+          '',
+          window.location.pathname + window.location.search
+        );
+      } catch {
+        // Ignore history API errors in restricted contexts
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const isActiveSession =
+      Boolean(firebaseUser) &&
+      isVerifiedSession &&
+      !(maintenanceMode && !canBypassMaintenance);
+
+    if (!isActiveSession) {
+      // Never call history.go(-n) on sign-out or unauthenticated state; doing so in standalone PWA mode exits the app.
+      navDepthRef.current = 0;
+      ignoringPopCountRef.current = 0;
+      return;
+    }
+
     if (desiredNavDepth > navDepthRef.current) {
       const delta = desiredNavDepth - navDepthRef.current;
       for (let i = 0; i < delta; i += 1) {
         navDepthRef.current += 1;
-        window.history.pushState({ voxaNavDepth: navDepthRef.current }, '');
+        try {
+          window.history.pushState({ voxaNavDepth: navDepthRef.current }, '');
+        } catch {
+          break;
+        }
       }
     } else if (desiredNavDepth < navDepthRef.current) {
-      const delta = navDepthRef.current - desiredNavDepth;
+      const currentStateDepth =
+        typeof (window.history.state as { voxaNavDepth?: unknown } | null)?.voxaNavDepth === 'number'
+          ? (window.history.state as { voxaNavDepth: number }).voxaNavDepth
+          : 0;
+      const requestedDelta = navDepthRef.current - desiredNavDepth;
+      const safeDelta = Math.min(
+        requestedDelta,
+        Math.max(0, currentStateDepth),
+        Math.max(0, window.history.length - 1)
+      );
       navDepthRef.current = desiredNavDepth;
-      ignoringPopCountRef.current += delta;
-      window.history.go(-delta);
+      if (safeDelta > 0) {
+        ignoringPopCountRef.current += safeDelta;
+        window.history.go(-safeDelta);
+      }
     }
-  }, [desiredNavDepth]);
+  }, [desiredNavDepth, firebaseUser, isVerifiedSession, maintenanceMode, canBypassMaintenance]);
 
   useEffect(() => {
-    const onPopState = () => {
+    const onPopState = (event: PopStateEvent) => {
       if (ignoringPopCountRef.current > 0) {
         ignoringPopCountRef.current -= 1;
         return;
       }
-      navDepthRef.current = Math.max(0, navDepthRef.current - 1);
+      const poppedDepth =
+        typeof (event.state as { voxaNavDepth?: unknown } | null)?.voxaNavDepth === 'number'
+          ? (event.state as { voxaNavDepth: number }).voxaNavDepth
+          : 0;
+      navDepthRef.current = Math.max(0, poppedDepth);
 
       if (chatOverlayOpen && selectedChatId) {
         window.dispatchEvent(new CustomEvent('voxa:close-chat-overlay'));
@@ -2138,22 +2207,79 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    if (firebaseUser) {
-      const idToken = await firebaseUser.getIdToken().catch(() => '');
-      await unregisterPushSubscription(idToken);
-      const offlinePayload = {
-        onlineStatus: 'offline',
-        lastSeen: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      await Promise.all([
-        updateDoc(doc(db, 'userDirectory', firebaseUser.uid), offlinePayload).catch(() => {}),
-        updateDoc(doc(db, 'users', firebaseUser.uid), offlinePayload).catch(() => {}),
-      ]);
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      const activeUser = firebaseUser || auth.currentUser;
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {
+          // Ignore close errors
+        }
+        wsRef.current = null;
+      }
+
+      if (activeUser) {
+        const offlinePayload = {
+          onlineStatus: 'offline',
+          lastSeen: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        const cleanupTask = (async () => {
+          const idToken = await activeUser.getIdToken().catch(() => '');
+          await Promise.allSettled([
+            unregisterPushSubscription(idToken),
+            updateDoc(doc(db, 'userDirectory', activeUser.uid), offlinePayload),
+            updateDoc(doc(db, 'users', activeUser.uid), offlinePayload),
+          ]);
+        })();
+        await Promise.race([
+          cleanupTask,
+          new Promise<void>((resolve) => window.setTimeout(resolve, 900)),
+        ]);
+      }
+
+      localStorage.removeItem('voxa_pending_meta');
+      window.ClaroAndroid?.setSignedIn?.(false);
+      window.ClaroAndroid?.setAuthSession?.('', '');
+
+      navDepthRef.current = 0;
+      ignoringPopCountRef.current = 0;
+      setPendingMeta({});
+      setShowAdmin(false);
+      setShowAndroidModal(false);
+      setShowNewChatModal(false);
+      setShowPhoneImportModal(false);
+      setShowNotifications(false);
+      setChatOverlayOpen(false);
+      setSelectedChatId(null);
+      setActiveCall(null);
+      setAutoAcceptCallId(null);
+      setActiveTab('chats');
+      setUserProfile(null);
+      setUserRole('user');
+      setChats([]);
+      setOptimisticChats({});
+      setCalls([]);
+      setContacts([]);
+      setBlockedUsers([]);
+      setNotifications([]);
+      setPeerProfiles({});
+
+      await signOut(auth);
+      setFirebaseUser(null);
+    } catch (err) {
+      console.error('Logout error:', err);
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignore secondary signOut failure
+      }
+      setFirebaseUser(null);
+    } finally {
+      setLoggingOut(false);
     }
-    localStorage.removeItem('voxa_pending_meta');
-    setPendingMeta({});
-    await signOut(auth);
   };
 
   const handleDeleteAccount = async () => {
@@ -2210,10 +2336,11 @@ export default function App() {
           </p>
           <button
             type="button"
-            onClick={handleLogout}
-            className="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"
+            disabled={loggingOut}
+            onClick={() => void handleLogout()}
+            className="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-60"
           >
-            Sign Out
+            {loggingOut ? 'Signing out...' : 'Sign Out'}
           </button>
         </div>
       </div>
@@ -2240,10 +2367,11 @@ export default function App() {
             </p>
             <button
               type="button"
-              onClick={handleLogout}
-              className="px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"
+              disabled={loggingOut}
+              onClick={() => void handleLogout()}
+              className="px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-60"
             >
-              Sign Out
+              {loggingOut ? 'Signing out...' : 'Sign Out'}
             </button>
           </div>
         </div>
@@ -2304,12 +2432,17 @@ export default function App() {
       {/* Desktop Left Navigation Rail (Strictly 4 Primary Sections) */}
       <aside className="hidden lg:flex flex-col justify-between w-20 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 py-5 items-center shrink-0">
         <div className="flex flex-col items-center gap-6">
-          <img
-            src="/src/assets/images/voxa_solid_logo_1795886097171.jpg"
-            alt="Voxa"
-            referrerPolicy="no-referrer"
-            className="w-10 h-10 rounded-xl object-cover ring-1 ring-blue-500/30 shadow-sm"
-          />
+          <div className="flex flex-col items-center gap-1">
+            <img
+              src="/pwa-192x192.png"
+              alt="Voxa"
+              referrerPolicy="no-referrer"
+              className="w-11 h-11 rounded-2xl object-cover ring-1 ring-blue-400/40 shadow-md"
+            />
+            <span className="font-display text-[11px] font-bold tracking-wider uppercase text-slate-700 dark:text-slate-200">
+              Voxa
+            </span>
+          </div>
 
           <nav className="flex flex-col gap-2" aria-label="Main Navigation">
             {(
@@ -2388,6 +2521,16 @@ export default function App() {
               showPresence={userProfile?.showOnlineStatus !== false}
             />
           </button>
+          <button
+            type="button"
+            disabled={loggingOut}
+            onClick={() => void handleLogout()}
+            aria-label="Sign Out"
+            title="Sign Out"
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-50"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
         </div>
       </aside>
 
@@ -2416,10 +2559,23 @@ export default function App() {
           )}
 
           {/* Section Header */}
-          <div className="h-16 px-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
-            <h1 className="font-display font-bold text-xl tracking-tight capitalize">
-              {activeTab}
-            </h1>
+          <div className="h-16 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/pwa-192x192.png"
+                alt="Voxa"
+                referrerPolicy="no-referrer"
+                className="lg:hidden w-9 h-9 rounded-xl object-cover ring-1 ring-blue-400/40 shadow-xs shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="lg:hidden text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 leading-none mb-0.5">
+                  Voxa
+                </div>
+                <h1 className="font-display font-bold text-xl tracking-tight capitalize leading-tight truncate">
+                  {activeTab}
+                </h1>
+              </div>
+            </div>
 
             <div className="flex items-center gap-1.5 relative">
               <button
@@ -3510,11 +3666,12 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={handleLogout}
-                  className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  disabled={loggingOut}
+                  onClick={() => void handleLogout()}
+                  className="w-full py-2.5 px-4 rounded-xl border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 text-xs font-medium flex items-center justify-center gap-2 hover:bg-rose-50 dark:hover:bg-rose-950/30 disabled:opacity-60"
                 >
                   <LogOut className="w-4 h-4" />
-                  <span>Sign Out</span>
+                  <span>{loggingOut ? 'Signing out...' : 'Sign Out'}</span>
                 </button>
 
                 {!deleteConfirm ? (

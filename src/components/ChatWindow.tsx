@@ -37,7 +37,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { resolveMediaUrl } from '../lib/backend';
 import { decryptMessageText, encryptMessageText } from '../lib/crypto';
 import { compressImageFile, downloadMediaFile, formatBytes, isSafeMediaUrl, uploadAttachment } from '../lib/media';
@@ -144,7 +144,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           .sort((a, b) => a.messageId.localeCompare(b.messageId));
         setMessages(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, `chats/${chat.chatId}/messages`)
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.LIST, `chats/${chat.chatId}/messages`);
+      }
     );
     return () => unsub();
   }, [chat.chatId, currentUid]);

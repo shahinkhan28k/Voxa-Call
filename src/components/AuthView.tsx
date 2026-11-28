@@ -1,11 +1,15 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  linkWithCredential,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
+  updatePassword,
   updateProfile,
 } from 'firebase/auth';
 import {
@@ -25,7 +29,7 @@ import {
   Users,
   Video,
 } from 'lucide-react';
-import { auth } from '../firebase';
+import { auth, googleProvider } from '../firebase';
 import {
   COUNTRY_CODES,
   compressAvatarFile,
@@ -161,6 +165,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [providerHelp, setProviderHelp] = useState<string | null>(null);
+  const [emailAlreadyExistsFor, setEmailAlreadyExistsFor] = useState<string | null>(null);
   const [needsEmailVerify, setNeedsEmailVerify] = useState(() =>
     Boolean(
       auth.currentUser &&
@@ -173,11 +178,101 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const showCountrySelector = looksLikePhoneInput(identifier);
 
+  useEffect(() => {
+    const u = auth.currentUser;
+    if (!u) {
+      setNeedsEmailVerify(false);
+    } else if (!u.emailVerified && !u.phoneNumber && !isInternalPhoneAuthEmail(u.email)) {
+      setNeedsEmailVerify(true);
+    }
+  }, []);
+
+  const buildSignupMetaSnapshot = (): PendingProfileMeta => {
+    const cleanName = fullName.trim().slice(0, VALIDATION_LIMITS.NAME_MAX);
+    const cleanUser = username.trim().replace(/^@/, '').replace(/[^a-zA-Z0-9_.]/g, '').slice(0, VALIDATION_LIMITS.USERNAME_MAX);
+    const parsedYear = Number.parseInt(birthYear.trim(), 10);
+    const validYear =
+      Number.isInteger(parsedYear) && parsedYear >= 1920 && parsedYear <= CURRENT_YEAR - 8
+        ? parsedYear
+        : undefined;
+    return {
+      fullName: cleanName || undefined,
+      username: cleanUser.length >= VALIDATION_LIMITS.USERNAME_MIN ? cleanUser : undefined,
+      birthYear: validYear,
+      profilePicture: avatarDataUrl || undefined,
+    };
+  };
+
+  const handleGoogleSignIn = async (preserveSignupForm = panelMode === 'signup') => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setProviderHelp(null);
+    setEmailAlreadyExistsFor(null);
+    setLoading(true);
+    try {
+      const formMeta = preserveSignupForm ? buildSignupMetaSnapshot() : {};
+      if (preserveSignupForm && Object.values(formMeta).some(Boolean)) {
+        persistPendingMeta(formMeta);
+        onPendingProfileMeta(formMeta);
+      }
+
+      const cred = await signInWithPopup(auth, googleProvider);
+      const finalMeta: PendingProfileMeta = {
+        fullName: formMeta.fullName || cred.user.displayName || undefined,
+        username: formMeta.username || undefined,
+        birthYear: formMeta.birthYear,
+        profilePicture: formMeta.profilePicture || cred.user.photoURL || undefined,
+      };
+      if (Object.values(finalMeta).some(Boolean)) {
+        persistPendingMeta(finalMeta);
+        onPendingProfileMeta(finalMeta);
+      }
+
+      if (finalMeta.fullName && finalMeta.fullName !== cred.user.displayName) {
+        await updateProfile(cred.user, { displayName: finalMeta.fullName }).catch(() => {});
+      }
+
+      // If user filled out a matching password in Sign-Up mode, link or set it for Email/Password login too
+      if (
+        preserveSignupForm &&
+        password.length >= 6 &&
+        password === confirmPassword &&
+        cred.user.email
+      ) {
+        try {
+          const emailCred = EmailAuthProvider.credential(cred.user.email, password);
+          await linkWithCredential(cred.user, emailCred);
+        } catch (linkErr) {
+          const linkCode = (linkErr as { code?: string })?.code || '';
+          if (linkCode === 'auth/provider-already-linked' || linkCode === 'auth/email-already-in-use') {
+            await updatePassword(cred.user, password).catch(() => {});
+          }
+        }
+      }
+
+      onVerifiedRefresh?.();
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setErrorMsg('Google সাইন-ইন বাতিল করা হয়েছে।');
+      } else if (code === 'auth/popup-blocked') {
+        setErrorMsg('ব্রাউজার পপ-আপ ব্লক করেছে। অনুগ্রহ করে পপ-আপ অনুমতি দিন।');
+      } else {
+        const mapped = mapFirebaseAuthError(err);
+        if (mapped.providerHelp) setProviderHelp(mapped.providerHelp);
+        else setErrorMsg(mapped.error || 'Google দিয়ে লগইন করা যায়নি।');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const switchMode = (next: AuthPanelMode) => {
     setPanelMode(next);
     setErrorMsg(null);
     setInfoMsg(null);
     setProviderHelp(null);
+    setEmailAlreadyExistsFor(null);
   };
 
   const handleAvatarSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -290,9 +385,23 @@ export const AuthView: React.FC<AuthViewProps> = ({
           );
         }
       } catch (err) {
-        const mapped = mapFirebaseAuthError(err);
-        if (mapped.providerHelp) setProviderHelp(mapped.providerHelp);
-        else setErrorMsg(mapped.error || 'অ্যাকাউন্ট তৈরি করা যায়নি।');
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/email-already-in-use') {
+          if (resolved.value.kind === 'email') {
+            setEmailAlreadyExistsFor(resolved.value.authEmail);
+            setErrorMsg(
+              'এই জিমেইলটি বর্তমান Firebase প্রজেক্টের Authentication-এ আগে থেকেই রেজিস্টার্ড আছে। নিচের বাটনে ক্লিক করে Google দিয়ে ভেরিফাই করলে আপনার এই নাম, ইউজারনেম, ছবি ও পাসওয়ার্ড দিয়েই নতুন Voxa প্রোফাইল তৈরি হয়ে যাবে।'
+            );
+          } else {
+            setErrorMsg(
+              'এই মোবাইল নাম্বার দিয়ে আগেই একটি অ্যাকাউন্ট তৈরি করা আছে। অনুগ্রহ করে "লগইন" ট্যাবে গিয়ে প্রবেশ করুন।'
+            );
+          }
+        } else {
+          const mapped = mapFirebaseAuthError(err);
+          if (mapped.providerHelp) setProviderHelp(mapped.providerHelp);
+          else setErrorMsg(mapped.error || 'অ্যাকাউন্ট তৈরি করা যায়নি।');
+        }
       } finally {
         setLoading(false);
       }
@@ -355,10 +464,10 @@ export const AuthView: React.FC<AuthViewProps> = ({
         <header className="flex items-center justify-between gap-4 pb-6 sm:pb-8">
           <div className="flex items-center gap-3">
             <img
-              src="/src/assets/images/voxa_solid_logo_1795886097171.jpg"
+              src="/pwa-192x192.png"
               alt="Voxa logo"
               referrerPolicy="no-referrer"
-              className="w-11 h-11 rounded-2xl object-cover ring-1 ring-blue-600/30 shadow-sm"
+              className="w-11 h-11 rounded-2xl object-cover ring-1 ring-blue-500/40 shadow-sm"
             />
             <div>
               <span className="font-display font-bold text-xl sm:text-2xl tracking-tight text-slate-900 dark:text-white block leading-none">
@@ -456,6 +565,46 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   </p>
                 </div>
 
+                {/* Quick Google Sign-In */}
+                {panelMode !== 'reset' && (
+                  <div className="space-y-3">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void handleGoogleSignIn()}
+                      className="w-full min-h-[46px] py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-900 dark:text-white text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors shadow-xs disabled:opacity-50"
+                    >
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                        />
+                      </svg>
+                      <span>Google দিয়ে লগইন / অ্যাকাউন্ট চালু করুন</span>
+                    </button>
+
+                    <div className="relative flex items-center py-0.5">
+                      <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                      <span className="shrink mx-3 text-[11px] font-medium text-slate-400">
+                        অথবা জিমেইল / মোবাইল নাম্বার দিয়ে
+                      </span>
+                      <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                    </div>
+                  </div>
+                )}
+
                 {/* Two-Tab Switcher: Sign In / Create Account */}
                 {panelMode !== 'reset' && (
                   <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
@@ -485,8 +634,50 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 )}
 
                 {errorMsg && (
-                  <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
-                    {errorMsg}
+                  <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 p-3.5 text-xs text-rose-700 dark:text-rose-300 leading-relaxed space-y-2.5">
+                    <p>{errorMsg}</p>
+                    {emailAlreadyExistsFor && (
+                      <div className="flex flex-col gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => void handleGoogleSignIn(true)}
+                          className="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition-colors disabled:opacity-50"
+                        >
+                          Google দিয়ে প্রোফাইল ও পাসওয়ার্ড সেট করুন
+                        </button>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => switchMode('signin')}
+                            className="py-2 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-medium text-[11px] hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            পাসওয়ার্ড দিয়ে লগইন
+                          </button>
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={async () => {
+                              setLoading(true);
+                              try {
+                                await sendPasswordResetEmail(auth, emailAlreadyExistsFor);
+                                setErrorMsg(null);
+                                setEmailAlreadyExistsFor(null);
+                                setInfoMsg('আপনার জিমেইলে নতুন পাসওয়ার্ড সেট করার লিংক পাঠানো হয়েছে।');
+                              } catch {
+                                setErrorMsg('পাসওয়ার্ড রিসেট ইমেইল পাঠানো যায়নি। Google দিয়ে লগইন করুন।');
+                              } finally {
+                                setLoading(false);
+                              }
+                            }}
+                            className="py-2 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-medium text-[11px] hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            রিসেট লিংক পাঠান
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

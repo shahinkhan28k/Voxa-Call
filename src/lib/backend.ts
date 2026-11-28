@@ -1,5 +1,10 @@
-export const RENDER_BACKEND_ORIGIN = 'https://claro-calls.onrender.com';
-export const FIREBASE_AUTH_HOST = 'gen-lang-client-0680614709.firebaseapp.com';
+import firebaseConfig from '../../firebase-applet-config.json';
+
+export const RENDER_BACKEND_ORIGIN =
+  import.meta.env.VITE_BACKEND_ORIGIN ||
+  'https://ais-pre-pmm4sdo3vpxlxnehfyiqbp-166259264476.asia-east1.run.app';
+export const FIREBASE_AUTH_HOST =
+  firebaseConfig.authDomain || 'ai-studio-applet-webapp-22060.firebaseapp.com';
 
 export function isAndroidWebViewRuntime(): boolean {
   if (typeof window === 'undefined') return false;
@@ -18,11 +23,8 @@ export function resolveApiUrl(path: string): string {
 }
 
 export function resolveWsUrl(): string {
-  if (typeof window === 'undefined') {
-    return 'wss://claro-calls.onrender.com/ws';
-  }
-  if (isAndroidWebViewRuntime()) {
-    return 'wss://claro-calls.onrender.com/ws';
+  if (typeof window === 'undefined' || isAndroidWebViewRuntime()) {
+    return `${RENDER_BACKEND_ORIGIN.replace(/^http/, 'ws')}/ws`;
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/ws`;

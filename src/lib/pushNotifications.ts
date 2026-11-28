@@ -92,10 +92,19 @@ export async function unregisterPushSubscription(idToken?: string): Promise<void
   }
 
   try {
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.getSubscription();
+    const reg = await Promise.race([
+      navigator.serviceWorker.getRegistration(),
+      new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 600)),
+    ]);
+    if (!reg) return;
+    const sub = await Promise.race([
+      reg.pushManager.getSubscription(),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 600)),
+    ]);
     if (!sub) return;
     if (idToken) {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 800);
       await fetch(resolveApiUrl('/api/push/unsubscribe'), {
         method: 'POST',
         headers: {
@@ -103,7 +112,10 @@ export async function unregisterPushSubscription(idToken?: string): Promise<void
           Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({ endpoint: sub.endpoint }),
-      }).catch(() => {});
+        signal: controller.signal,
+      })
+        .catch(() => {})
+        .finally(() => window.clearTimeout(timer));
     }
   } catch {
     // Ignore unsubscribe errors on logout

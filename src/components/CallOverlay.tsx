@@ -180,7 +180,10 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
           }
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `calls/${activeCall.callId}`)
+      (err) => {
+        if (!auth.currentUser) return;
+        handleFirestoreError(err, OperationType.GET, `calls/${activeCall.callId}`);
+      }
     );
     return () => unsub();
   }, [activeCall.callId, cleanupMedia, onClose]);
