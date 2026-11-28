@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   Copy,
@@ -45,44 +45,90 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
   const [downloadingType, setDownloadingType] = useState<'apk' | 'aab' | 'zip' | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const token = await auth.currentUser?.getIdToken();
-        if (!token) return;
-        const [sourceRes, releaseRes] = await Promise.all([
-          fetch(resolveApiUrl('/api/android-source'), { headers: { Authorization: `Bearer ${token}` } }),
-          fetch(resolveApiUrl('/api/android-releases'), { headers: { Authorization: `Bearer ${token}` } }),
-        ]);
+  const loadAndroidData = useCallback(async (isActive: () => boolean) => {
+    if (isActive()) {
+      setLoading(true);
+      setDownloadError(null);
+    }
 
-        if (active && sourceRes.ok) {
-          const data = (await sourceRes.json()) as { files: AndroidFile[] };
-          if (data.files.length > 0) {
-            setFiles(data.files);
-            setSelectedPath(data.files[0].path);
-          }
+    const fetchWithRetry = async (path: string): Promise<Response> => {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        throw new Error('Authentication required');
+      }
+      const url = resolveApiUrl(path);
+      try {
+        return await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      } catch (err) {
+        await new Promise((r) => setTimeout(r, 700));
+        if (!isActive()) throw err;
+        return await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      }
+    };
+
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+
+      const [sourceResult, releaseResult] = await Promise.allSettled([
+        fetchWithRetry('/api/android-source'),
+        fetchWithRetry('/api/android-releases'),
+      ]);
+
+      if (!isActive()) return;
+
+      let hadNetworkFailure = false;
+
+      if (sourceResult.status === 'fulfilled' && sourceResult.value.ok) {
+        const data = (await sourceResult.value.json()) as { files: AndroidFile[] };
+        if (isActive() && Array.isArray(data.files) && data.files.length > 0) {
+          setFiles(data.files);
+          setSelectedPath(data.files[0].path);
         }
-        if (active && releaseRes.ok) {
-          const info = (await releaseRes.json()) as ReleaseInfo;
+      } else if (sourceResult.status === 'rejected') {
+        hadNetworkFailure = true;
+      }
+
+      if (releaseResult.status === 'fulfilled' && releaseResult.value.ok) {
+        const info = (await releaseResult.value.json()) as ReleaseInfo;
+        if (isActive()) {
           setReleaseInfo(info);
         }
-      } finally {
-        if (active) setLoading(false);
+      } else if (releaseResult.status === 'rejected') {
+        hadNetworkFailure = true;
       }
-    })();
+
+      if (hadNetworkFailure && isActive()) {
+        setDownloadError('Could not connect to the package server right now. Please try again.');
+      }
+    } catch {
+      if (isActive()) {
+        setDownloadError('Could not connect to the package server right now. Please try again.');
+      }
+    } finally {
+      if (isActive()) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void loadAndroidData(() => active);
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadAndroidData]);
 
   const currentFile = files.find((f) => f.path === selectedPath);
 
   const handleCopy = async () => {
     if (!currentFile) return;
-    await navigator.clipboard.writeText(currentFile.content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(currentFile.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setDownloadError('Could not copy to clipboard in this browser.');
+    }
   };
 
   const handleDownloadFile = () => {
@@ -150,7 +196,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 Voxa Android (.APK) &amp; Google Play Store (.AAB) Downloads
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Connected to {RENDER_BACKEND_ORIGIN} ({releaseInfo?.packageName || 'com.claro.messenger'} · v{releaseInfo?.versionName || '1.3.1'} · Target SDK {releaseInfo?.targetSdk || 35})
+                Connected to {RENDER_BACKEND_ORIGIN} ({releaseInfo?.packageName || 'com.claro.messenger'} · v{releaseInfo?.versionName || '1.3.2'} · Target SDK {releaseInfo?.targetSdk || 35})
               </p>
             </div>
           </div>
@@ -167,8 +213,15 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
         {/* Two Direct Separate Download Options: APK & AAB */}
         <div className="p-5 bg-slate-50 dark:bg-slate-950/50 border-b border-slate-200 dark:border-slate-800 shrink-0 space-y-3">
           {downloadError && (
-            <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              {downloadError}
+            <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+              <span>{downloadError}</span>
+              <button
+                type="button"
+                onClick={() => void loadAndroidData(() => true)}
+                className="shrink-0 font-semibold underline hover:no-underline"
+              >
+                Retry
+              </button>
             </div>
           )}
 
@@ -188,7 +241,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                   ) : null}
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  Self-contained installable Voxa Android package (<span className="font-mono">{releaseInfo?.apkFileName || 'voxa-v1.3.1.apk'}</span>) with fixed DEX launch verification, Phone OTP login, Voxa 3D branding, and HD audio/video calling.
+                  Self-contained installable Voxa Android package (<span className="font-mono">{releaseInfo?.apkFileName || 'voxa-v1.3.2.apk'}</span>) with native FLAG_SECURE screenshot/screen-share lock, background call ringing, hardware Back navigation, and fast HD calling.
                 </p>
               </div>
               <button
@@ -197,7 +250,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 onClick={() =>
                   void triggerBinaryDownload(
                     '/api/download-apk',
-                    releaseInfo?.apkFileName || 'voxa-v1.3.1.apk',
+                    releaseInfo?.apkFileName || 'voxa-v1.3.2.apk',
                     'apk'
                   )
                 }
@@ -206,8 +259,8 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 <Download className="w-4 h-4" />
                 <span>
                   {downloadingType === 'apk'
-                    ? `Downloading ${releaseInfo?.apkFileName || 'voxa-v1.3.1.apk'}...`
-                    : `Download APK (${releaseInfo?.apkFileName || 'voxa-v1.3.1.apk'})`}
+                    ? `Downloading ${releaseInfo?.apkFileName || 'voxa-v1.3.2.apk'}...`
+                    : `Download APK (${releaseInfo?.apkFileName || 'voxa-v1.3.2.apk'})`}
                 </span>
               </button>
             </div>
@@ -227,7 +280,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                   ) : null}
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  Signed Android App Bundle (<span className="font-mono">{releaseInfo?.aabFileName || 'voxa-v1.3.1.aab'}</span>) validated for Target SDK 35 with fixed DEX bytecode, Voxa 3D branding, Phone OTP login, and updated Firebase config. Upload directly in Google Play Console.
+                  Signed Android App Bundle (<span className="font-mono">{releaseInfo?.aabFileName || 'voxa-v1.3.2.aab'}</span>) validated for Target SDK 35 with native FLAG_SECURE protection, background call alerts, solid-blue Voxa branding, and Phone OTP login.
                 </p>
               </div>
               <button
@@ -236,7 +289,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 onClick={() =>
                   void triggerBinaryDownload(
                     '/api/download-aab',
-                    releaseInfo?.aabFileName || 'voxa-v1.3.1.aab',
+                    releaseInfo?.aabFileName || 'voxa-v1.3.2.aab',
                     'aab'
                   )
                 }
@@ -245,8 +298,8 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 <Download className="w-4 h-4" />
                 <span>
                   {downloadingType === 'aab'
-                    ? `Downloading ${releaseInfo?.aabFileName || 'voxa-v1.3.1.aab'}...`
-                    : `Download Play Store AAB (${releaseInfo?.aabFileName || 'voxa-v1.3.1.aab'})`}
+                    ? `Downloading ${releaseInfo?.aabFileName || 'voxa-v1.3.2.aab'}...`
+                    : `Download Play Store AAB (${releaseInfo?.aabFileName || 'voxa-v1.3.2.aab'})`}
                 </span>
               </button>
             </div>

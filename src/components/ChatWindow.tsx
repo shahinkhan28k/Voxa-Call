@@ -59,6 +59,7 @@ interface ChatWindowProps {
   isBlocked: boolean;
   allContacts: UserDirectoryEntry[];
   screenProtectionEnabled?: boolean;
+  onOverlayOpenChange?: (open: boolean) => void;
   onBackMobile: () => void;
   onStartCall: (peer: UserDirectoryEntry, type: 'audio' | 'video') => void;
   onToggleBlock: (peerUid: string, currentlyBlocked: boolean) => Promise<void>;
@@ -79,6 +80,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   isBlocked,
   allContacts,
   screenProtectionEnabled = false,
+  onOverlayOpenChange,
   onBackMobile,
   onStartCall,
   onToggleBlock,
@@ -223,6 +225,30 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewImage]);
+
+  const hasOpenOverlay = Boolean(
+    previewImage || showReportModal || forwardingMsg || showProfileDrawer
+  );
+
+  useEffect(() => {
+    onOverlayOpenChange?.(hasOpenOverlay);
+  }, [hasOpenOverlay, onOverlayOpenChange]);
+
+  useEffect(() => {
+    const onCloseTopOverlay = () => {
+      if (previewImage) {
+        setPreviewImage(null);
+      } else if (showReportModal) {
+        setShowReportModal(false);
+      } else if (forwardingMsg) {
+        setForwardingMsg(null);
+      } else if (showProfileDrawer) {
+        setShowProfileDrawer(false);
+      }
+    };
+    window.addEventListener('voxa:close-chat-overlay', onCloseTopOverlay);
+    return () => window.removeEventListener('voxa:close-chat-overlay', onCloseTopOverlay);
+  }, [forwardingMsg, previewImage, showProfileDrawer, showReportModal]);
 
   const visibleMessages = useMemo(() => {
     if (messages.length <= pageLimit) return messages;

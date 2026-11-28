@@ -42,7 +42,6 @@ export const ScreenPrivacyGuard: React.FC<ScreenPrivacyGuardProps> = ({
 
     return () => {
       document.body.classList.remove('voxa-screen-protected');
-      window.ClaroAndroid?.setScreenProtectionEnabled?.(false);
     };
   }, [enabled]);
 

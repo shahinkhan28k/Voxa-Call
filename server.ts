@@ -212,6 +212,10 @@ function checkUploadRateLimit(uid: string): boolean {
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
+app.use((_req, res, next) => {
+  res.setHeader('Permissions-Policy', 'display-capture=()');
+  next();
+});
 
 // Allow Web, Render, Firebase Hosting, and Android bundled WebView origins to reach /api/* and /uploads/*
 app.use(['/api', '/uploads'], (req, res, next) => {
@@ -651,12 +655,12 @@ app.get('/api/android-releases', async (req, res) => {
   res.json({
     appName: 'Voxa',
     packageName: 'com.claro.messenger',
-    versionName: '1.3.1',
-    versionCode: 14,
+    versionName: '1.3.2',
+    versionCode: 15,
     minSdk: 24,
     targetSdk: 35,
-    apkFileName: 'voxa-v1.3.1.apk',
-    aabFileName: 'voxa-v1.3.1.aab',
+    apkFileName: 'voxa-v1.3.2.apk',
+    aabFileName: 'voxa-v1.3.2.aab',
     apkReady: fs.existsSync(apkPath),
     apkSizeBytes: fs.existsSync(apkPath) ? fs.statSync(apkPath).size : 0,
     aabReady: fs.existsSync(aabPath),
@@ -680,7 +684,7 @@ app.get('/api/download-apk', async (req, res) => {
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.1.apk"');
+  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.2.apk"');
   res.sendFile(apkPath);
 });
 
@@ -700,7 +704,7 @@ app.get('/api/download-aab', async (req, res) => {
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', 'application/octet-stream');
-  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.1.aab"');
+  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.2.aab"');
   res.sendFile(aabPath);
 });
 

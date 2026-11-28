@@ -59,6 +59,10 @@ class MainActivity : ComponentActivity() {
 
     @JavascriptInterface
     fun setScreenProtectionEnabled(enabled: Boolean) {
+        getSharedPreferences("voxa_prefs", MODE_PRIVATE)
+            .edit()
+            .putBoolean("screen_protection", enabled)
+            .apply()
         runOnUiThread {
             if (enabled) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -66,6 +70,22 @@ class MainActivity : ComponentActivity() {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
         }
+    }
+
+    @JavascriptInterface
+    fun setAuthSession(uid: String?, refreshToken: String?) {
+        val cleanUid = uid?.trim().orEmpty()
+        val editor = getSharedPreferences("voxa_prefs", MODE_PRIVATE).edit()
+        if (cleanUid.isNotEmpty()) {
+            editor.putString("auth_uid", cleanUid)
+            editor.putString("auth_refresh", refreshToken ?: "")
+            editor.putBoolean("signed_in", true)
+        } else {
+            editor.remove("auth_uid")
+            editor.remove("auth_refresh")
+            editor.putBoolean("signed_in", false)
+        }
+        editor.apply()
     }
 }
 

@@ -40,6 +40,7 @@ declare global {
         base64Data: string
       ) => void;
       setSignedIn?: (signedIn: boolean) => void;
+      setAuthSession?: (uid: string, refreshToken: string) => void;
       showIncomingCallNotification?: (
         callId: string,
         callerName: string,
@@ -367,10 +368,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ onPendingProfileMeta }) => {
         <div className="flex flex-col items-center text-center gap-2.5">
           <div className="flex items-center gap-3">
             <img
-              src="/src/assets/images/voxa_logo_3d_1795849866407.jpg"
-              alt="Voxa 3D logo"
+              src="/src/assets/images/voxa_solid_logo_1795886097171.jpg"
+              alt="Voxa logo"
               referrerPolicy="no-referrer"
-              className="w-11 h-11 rounded-2xl object-cover ring-1 ring-slate-200 dark:ring-slate-700 shadow-md"
+              className="w-12 h-12 rounded-2xl object-cover ring-1 ring-blue-500/30 shadow-md"
             />
             <span className="font-display font-bold text-2xl tracking-tight text-slate-900 dark:text-white">
               Voxa

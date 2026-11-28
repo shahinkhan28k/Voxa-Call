@@ -49,6 +49,54 @@ interface CallOverlayProps {
 
 type QualityTier = 'auto' | 'hd' | 'saver';
 
+// 1x1 transparent GIF prevents Android WebView from drawing its giant default black/grey play-button poster
+const TRANSPARENT_POSTER =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  {
+    urls: [
+      'stun:stun.l.google.com:19302',
+      'stun:stun1.l.google.com:19302',
+      'stun:stun2.l.google.com:19302',
+      'stun:stun.cloudflare.com:3478',
+    ],
+  },
+];
+
+let cachedIceServers: RTCIceServer[] | null = null;
+let iceFetchPromise: Promise<RTCIceServer[]> | null = null;
+
+export async function preloadIceServers(): Promise<RTCIceServer[]> {
+  if (cachedIceServers) return cachedIceServers;
+  if (iceFetchPromise) return iceFetchPromise;
+
+  iceFetchPromise = (async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 1200);
+    try {
+      const res = await fetch(resolveApiUrl('/api/ice-servers'), {
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { iceServers?: RTCIceServer[] };
+        if (data.iceServers?.length) {
+          cachedIceServers = [...data.iceServers, ...DEFAULT_ICE_SERVERS];
+          return cachedIceServers;
+        }
+      }
+    } catch {
+      // Fast fallback to multi-region STUN servers when backend is slow/waking
+    } finally {
+      window.clearTimeout(timer);
+      iceFetchPromise = null;
+    }
+    return DEFAULT_ICE_SERVERS;
+  })();
+
+  return iceFetchPromise;
+}
+
 export const CallOverlay: React.FC<CallOverlayProps> = ({
   activeCall,
   currentUid,
@@ -72,8 +120,11 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const [networkState, setNetworkState] = useState<'connecting' | 'good' | 'reconnecting'>('connecting');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
+  const [hasLocalVideo, setHasLocalVideo] = useState(false);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const pcPromiseRef = useRef<Promise<RTCPeerConnection> | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const rawStreamRef = useRef<MediaStream | null>(null);
   const enhancerRef = useRef<EnhancedVideoController | null>(null);
@@ -84,10 +135,13 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const addedCandidatesRef = useRef<Set<string>>(new Set());
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const answeredRef = useRef(false);
+  const answerSentRef = useRef(false);
   const offerSentRef = useRef(false);
   const connectedAtRef = useRef<number | null>(null);
   const currentDeviceIdRef = useRef<string | null>(null);
   const facingModeRef = useRef<'user' | 'environment'>('user');
+  const callStateRef = useRef<CallDoc>(activeCall);
+  callStateRef.current = callState;
 
   const cleanupMedia = useCallback(() => {
     if (enhancerRef.current) {
@@ -106,6 +160,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       pcRef.current.close();
       pcRef.current = null;
     }
+    pcPromiseRef.current = null;
   }, []);
 
   // Sync live call document updates
@@ -116,6 +171,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         if (snap.exists()) {
           const data = snap.data() as CallDoc;
           setCallState(data);
+          callStateRef.current = data;
           if (data.callStatus === 'ended' || data.callStatus === 'rejected' || data.callStatus === 'missed') {
             stopRingtone();
             window.ClaroAndroid?.dismissIncomingCallNotification?.(activeCall.callId);
@@ -183,128 +239,162 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
   const createPeerConnection = useCallback(async (): Promise<RTCPeerConnection> => {
     if (pcRef.current) return pcRef.current;
+    if (pcPromiseRef.current) return pcPromiseRef.current;
 
-    let iceServers: RTCIceServer[] = [
-      { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
-    ];
-    try {
-      const res = await fetch(resolveApiUrl('/api/ice-servers'));
-      if (res.ok) {
-        const data = (await res.json()) as { iceServers?: RTCIceServer[] };
-        if (data.iceServers?.length) iceServers = data.iceServers;
-      }
-    } catch {
-      // Fallback to default STUN
-    }
+    pcPromiseRef.current = (async () => {
+      // Run ICE config lookup (fast 1200ms timeout / cached) & camera/mic capture in parallel
+      const [iceServers, mediaResult] = await Promise.all([
+        preloadIceServers(),
+        navigator.mediaDevices
+          .getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: isVideo
+              ? {
+                  facingMode: facingModeRef.current,
+                  width: { ideal: 1280, min: 480 },
+                  height: { ideal: 720, min: 360 },
+                  frameRate: { ideal: 30 },
+                }
+              : false,
+          })
+          .then((stream) => ({ stream, err: null as unknown }))
+          .catch((err: unknown) => ({ stream: null as MediaStream | null, err })),
+      ]);
 
-    const pc = new RTCPeerConnection({ iceServers });
-    pcRef.current = pc;
-
-    const remoteStream = new MediaStream();
-    remoteStreamRef.current = remoteStream;
-
-    pc.ontrack = (event) => {
-      event.streams[0]?.getTracks().forEach((track) => {
-        remoteStream.addTrack(track);
+      const pc = new RTCPeerConnection({
+        iceServers,
+        iceCandidatePoolSize: 4,
       });
-      if (remoteVideoRef.current) {
-        remoteVideoRef.current.srcObject = remoteStream;
-        void remoteVideoRef.current.play().catch(() => {});
-      }
-      if (remoteAudioRef.current) {
-        remoteAudioRef.current.srcObject = remoteStream;
-        void remoteAudioRef.current.play().catch(() => {});
-      }
-    };
+      pcRef.current = pc;
 
-    pc.onicecandidate = async (event) => {
-      if (!event.candidate) return;
-      const candidateId = `${currentUid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const json = JSON.stringify(event.candidate.toJSON());
-      try {
-        await setDoc(doc(db, 'calls', activeCall.callId, 'candidates', candidateId), {
-          candidateId,
-          senderId: currentUid,
-          participantIds: activeCall.participantIds,
-          candidateJson: json,
-          createdAt: serverTimestamp(),
-        });
-        sendWsSignal?.(isCaller ? activeCall.receiverId : activeCall.callerId, {
-          callId: activeCall.callId,
-          type: 'ice',
-        });
-      } catch {
-        // Ignore late candidates after call closes
-      }
-    };
+      const remoteStream = new MediaStream();
+      remoteStreamRef.current = remoteStream;
 
-    pc.oniceconnectionstatechange = async () => {
-      const state = pc.iceConnectionState;
-      if (state === 'connected' || state === 'completed') {
-        setNetworkState('good');
-      } else if (state === 'disconnected' || state === 'failed') {
-        setNetworkState('reconnecting');
-        if (isCaller && state === 'failed') {
-          try {
-            const offer = await pc.createOffer({ iceRestart: true });
-            await pc.setLocalDescription(offer);
-            await updateDoc(doc(db, 'calls', activeCall.callId), {
-              offerSdp: JSON.stringify(offer),
-              updatedAt: serverTimestamp(),
-            });
-          } catch {
-            // Reconnection attempt failed
+      pc.ontrack = (event) => {
+        const streamTracks = event.streams[0]?.getTracks() || [event.track];
+        streamTracks.forEach((track) => {
+          if (!remoteStream.getTracks().some((t) => t.id === track.id)) {
+            remoteStream.addTrack(track);
+          }
+          if (track.kind === 'video') {
+            track.onunmute = () => {
+              if (remoteVideoRef.current && remoteVideoRef.current.videoWidth > 0) {
+                setHasRemoteVideo(true);
+              }
+            };
+          }
+        });
+        if (remoteVideoRef.current) {
+          remoteVideoRef.current.srcObject = remoteStream;
+          void remoteVideoRef.current.play().catch(() => {});
+        }
+        if (remoteAudioRef.current) {
+          remoteAudioRef.current.srcObject = remoteStream;
+          void remoteAudioRef.current.play().catch(() => {});
+        }
+      };
+
+      pc.onicecandidate = async (event) => {
+        if (!event.candidate) return;
+        const candidateId = `${currentUid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const json = JSON.stringify(event.candidate.toJSON());
+        try {
+          await setDoc(doc(db, 'calls', activeCall.callId, 'candidates', candidateId), {
+            candidateId,
+            senderId: currentUid,
+            participantIds: activeCall.participantIds,
+            candidateJson: json,
+            createdAt: serverTimestamp(),
+          });
+          sendWsSignal?.(isCaller ? activeCall.receiverId : activeCall.callerId, {
+            callId: activeCall.callId,
+            type: 'ice',
+          });
+        } catch {
+          // Ignore late candidates after call closes
+        }
+      };
+
+      const handleConnCheck = async () => {
+        const iceState = pc.iceConnectionState;
+        const connState = pc.connectionState;
+        if (
+          iceState === 'connected' ||
+          iceState === 'completed' ||
+          connState === 'connected'
+        ) {
+          setNetworkState('good');
+        } else if (
+          iceState === 'disconnected' ||
+          iceState === 'failed' ||
+          connState === 'disconnected' ||
+          connState === 'failed'
+        ) {
+          setNetworkState('reconnecting');
+          if (isCaller && (iceState === 'failed' || connState === 'failed')) {
+            try {
+              const offer = await pc.createOffer({ iceRestart: true });
+              await pc.setLocalDescription(offer);
+              await updateDoc(doc(db, 'calls', activeCall.callId), {
+                offerSdp: JSON.stringify(offer),
+                updatedAt: serverTimestamp(),
+              });
+            } catch {
+              // Reconnection attempt failed
+            }
           }
         }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        void handleConnCheck();
+      };
+      pc.onconnectionstatechange = () => {
+        void handleConnCheck();
+      };
+
+      if (mediaResult.stream) {
+        const rawStream = mediaResult.stream;
+        rawStreamRef.current = rawStream;
+        const initialVideoTrack = rawStream.getVideoTracks()[0];
+        if (initialVideoTrack) {
+          currentDeviceIdRef.current = initialVideoTrack.getSettings().deviceId || null;
+        }
+
+        let activeStream = rawStream;
+        if (isVideo && initialVideoTrack) {
+          try {
+            const enhancer = await createEnhancedVideoPipeline(rawStream, cameraPreset);
+            enhancerRef.current = enhancer;
+            activeStream = enhancer.stream;
+          } catch {
+            activeStream = rawStream;
+          }
+        }
+
+        localStreamRef.current = activeStream;
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = activeStream;
+          void localVideoRef.current.play().catch(() => {});
+        }
+        activeStream.getTracks().forEach((track) => pc.addTrack(track, activeStream));
+        void applyAdaptiveBitrate(qualityTier);
+      } else {
+        setMediaError(
+          mediaResult.err instanceof Error
+            ? `Microphone/Camera access error: ${mediaResult.err.message}`
+            : 'Could not access microphone or camera.'
+        );
       }
-    };
 
-    // Acquire high-clarity audio/video stream and pipe through Samsung S26 Ultra HDR camera enhancer
-    try {
-      const rawStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: isVideo
-          ? {
-              facingMode: facingModeRef.current,
-              width: { ideal: 1920, min: 640 },
-              height: { ideal: 1080, min: 480 },
-              frameRate: { ideal: 30 },
-            }
-          : false,
-      });
+      return pc;
+    })();
 
-      rawStreamRef.current = rawStream;
-      const initialVideoTrack = rawStream.getVideoTracks()[0];
-      if (initialVideoTrack) {
-        currentDeviceIdRef.current = initialVideoTrack.getSettings().deviceId || null;
-      }
-
-      let activeStream = rawStream;
-      if (isVideo && initialVideoTrack) {
-        const enhancer = await createEnhancedVideoPipeline(rawStream, cameraPreset);
-        enhancerRef.current = enhancer;
-        activeStream = enhancer.stream;
-      }
-
-      localStreamRef.current = activeStream;
-      if (localVideoRef.current) {
-        localVideoRef.current.srcObject = activeStream;
-      }
-      activeStream.getTracks().forEach((track) => pc.addTrack(track, activeStream));
-      void applyAdaptiveBitrate(qualityTier);
-    } catch (err) {
-      setMediaError(
-        err instanceof Error
-          ? `Microphone/Camera access error: ${err.message}`
-          : 'Could not access microphone or camera.'
-      );
-    }
-
-    return pc;
+    return pcPromiseRef.current;
   }, [
     activeCall.callId,
     activeCall.callerId,
@@ -397,6 +487,32 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     })();
   }, [callState.answerSdp, isCaller]);
 
+  const sendAnswerIfOfferReady = useCallback(
+    async (pc: RTCPeerConnection, offerJson?: string) => {
+      if (!offerJson || answerSentRef.current || pc.currentRemoteDescription) return;
+      answerSentRef.current = true;
+      try {
+        const offer = JSON.parse(offerJson) as RTCSessionDescriptionInit;
+        await pc.setRemoteDescription(new RTCSessionDescription(offer));
+        while (pendingIceRef.current.length > 0) {
+          const c = pendingIceRef.current.shift();
+          if (c) await pc.addIceCandidate(new RTCIceCandidate(c));
+        }
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await updateDoc(doc(db, 'calls', activeCall.callId), {
+          answerSdp: JSON.stringify(answer),
+          callStatus: 'connected',
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        answerSentRef.current = false;
+        handleFirestoreError(err, OperationType.UPDATE, `calls/${activeCall.callId}`);
+      }
+    },
+    [activeCall.callId]
+  );
+
   // Receiver: accept call
   const handleAcceptCall = useCallback(async () => {
     if (answeredRef.current) return;
@@ -404,26 +520,18 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     stopRingtone();
     window.ClaroAndroid?.dismissIncomingCallNotification?.(activeCall.callId);
     const pc = await createPeerConnection();
-    if (callState.offerSdp) {
-      const offer = JSON.parse(callState.offerSdp) as RTCSessionDescriptionInit;
-      await pc.setRemoteDescription(new RTCSessionDescription(offer));
-      while (pendingIceRef.current.length > 0) {
-        const c = pendingIceRef.current.shift();
-        if (c) await pc.addIceCandidate(new RTCIceCandidate(c));
-      }
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      try {
-        await updateDoc(doc(db, 'calls', activeCall.callId), {
-          answerSdp: JSON.stringify(answer),
-          callStatus: 'connected',
-          updatedAt: serverTimestamp(),
-        });
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `calls/${activeCall.callId}`);
-      }
+    const liveOffer = callStateRef.current.offerSdp;
+    if (liveOffer) {
+      await sendAnswerIfOfferReady(pc, liveOffer);
     }
-  }, [activeCall.callId, callState.offerSdp, createPeerConnection]);
+  }, [activeCall.callId, createPeerConnection, sendAnswerIfOfferReady]);
+
+  // If receiver tapped Accept before offerSdp finished arriving, answer immediately once offerSdp arrives
+  useEffect(() => {
+    if (!isCaller && answeredRef.current && !answerSentRef.current && callState.offerSdp && pcRef.current) {
+      void sendAnswerIfOfferReady(pcRef.current, callState.offerSdp);
+    }
+  }, [callState.offerSdp, isCaller, sendAnswerIfOfferReady]);
 
   // Auto-accept when answered directly from push/Android notification popup
   useEffect(() => {
@@ -557,15 +665,15 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       if (targetDevice?.deviceId) {
         attempts.push({
           deviceId: { exact: targetDevice.deviceId },
-          width: { ideal: 1920, min: 640 },
-          height: { ideal: 1080, min: 480 },
+          width: { ideal: 1280, min: 480 },
+          height: { ideal: 720, min: 360 },
           frameRate: { ideal: 30 },
         });
       }
       attempts.push({
         facingMode: { exact: nextMode },
-        width: { ideal: 1920, min: 640 },
-        height: { ideal: 1080, min: 480 },
+        width: { ideal: 1280, min: 480 },
+        height: { ideal: 720, min: 360 },
         frameRate: { ideal: 30 },
       });
       attempts.push({ facingMode: { exact: nextMode } });
@@ -672,48 +780,92 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
     };
   }, [cleanupMedia]);
 
+  const showAuroraBackdrop = !isVideo || callState.callStatus !== 'connected' || !hasRemoteVideo;
+
+  const statusHeadline =
+    networkState === 'good'
+      ? 'HD Encrypted Stream'
+      : networkState === 'reconnecting'
+        ? 'Reconnecting...'
+        : callState.callStatus === 'ringing'
+          ? isCaller
+            ? 'Ringing...'
+            : 'Incoming Call'
+          : 'Connecting WebRTC...';
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col justify-between overflow-hidden">
-      {/* Remote Audio element for audio-only calls */}
+    <div className="fixed inset-0 z-50 bg-[#0B1228] text-white flex flex-col justify-between overflow-hidden">
+      {/* Remote Audio element for audio-only & background audio playback */}
       <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
-      {/* Remote Video Surface */}
+      {/* Vibrant Multi-Color Aurora Backdrop (visible while ringing, connecting, or on audio calls) */}
+      <div
+        aria-hidden="true"
+        className={`absolute inset-0 pointer-events-none transition-opacity duration-500 ${
+          showAuroraBackdrop ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
+        <div className="absolute inset-0 bg-gradient-to-br from-[#1E1B4B] via-[#4C1D95] to-[#0E7490]" />
+        <div className="absolute -top-24 -left-20 w-80 h-80 rounded-full bg-fuchsia-500/40 blur-3xl animate-pulse" />
+        <div className="absolute top-1/4 -right-20 w-80 h-80 rounded-full bg-cyan-400/35 blur-3xl animate-pulse" />
+        <div className="absolute bottom-10 left-1/4 w-96 h-96 rounded-full bg-rose-500/30 blur-3xl" />
+        <div className="absolute -bottom-16 -right-10 w-72 h-72 rounded-full bg-amber-400/25 blur-3xl" />
+      </div>
+
+      {/* Remote Video Surface (hidden until real video frames arrive so Android WebView never shows black play icon) */}
       {isVideo && (
         <video
           ref={remoteVideoRef}
           autoPlay
           playsInline
+          controls={false}
+          poster={TRANSPARENT_POSTER}
           disablePictureInPicture={screenProtectionEnabled}
           disableRemotePlayback={screenProtectionEnabled}
           controlsList={screenProtectionEnabled ? 'nodownload noremoteplayback' : undefined}
           draggable={false}
+          onLoadedData={(e) => {
+            if (e.currentTarget.videoWidth > 0) setHasRemoteVideo(true);
+          }}
+          onPlaying={(e) => {
+            if (e.currentTarget.videoWidth > 0) setHasRemoteVideo(true);
+          }}
+          onResize={(e) => {
+            if (e.currentTarget.videoWidth > 0) setHasRemoteVideo(true);
+          }}
           onContextMenu={(e) => {
             if (screenProtectionEnabled) e.preventDefault();
           }}
-          className="absolute inset-0 w-full h-full object-cover select-none"
+          className={`absolute inset-0 w-full h-full object-cover select-none transition-opacity duration-300 ${
+            hasRemoteVideo && callState.callStatus === 'connected'
+              ? 'opacity-100'
+              : 'opacity-0 pointer-events-none'
+          }`}
         />
       )}
 
-      {/* Subtle gradient scrim for legibility */}
-      <div className="absolute inset-0 bg-gradient-to-b from-slate-950/80 via-slate-950/35 to-slate-950/90 pointer-events-none" />
+      {/* Subtle gradient scrim for top/bottom button legibility */}
+      <div
+        className={`absolute inset-0 pointer-events-none ${
+          showAuroraBackdrop
+            ? 'bg-gradient-to-b from-black/25 via-transparent to-black/45'
+            : 'bg-gradient-to-b from-slate-950/70 via-transparent to-slate-950/75'
+        }`}
+      />
 
       {/* Top Status Bar */}
       <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 py-4 sm:py-5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Wifi className="w-4 h-4 text-blue-400 shrink-0" />
-          <span className="text-xs font-medium text-slate-200 whitespace-nowrap">
-            {networkState === 'good'
-              ? 'HD Encrypted Stream'
-              : networkState === 'reconnecting'
-                ? 'Reconnecting...'
-                : 'Connecting WebRTC...'}
+          <Wifi className="w-4 h-4 text-cyan-300 shrink-0" />
+          <span className="text-xs font-medium text-white/95 whitespace-nowrap">
+            {statusHeadline}
           </span>
-          <span aria-hidden="true" className="text-slate-500">·</span>
-          <span className="font-mono text-xs text-slate-300 tabular-nums whitespace-nowrap">
+          <span aria-hidden="true" className="text-white/40">·</span>
+          <span className="font-mono text-xs text-white/85 tabular-nums whitespace-nowrap">
             {callState.callStatus === 'connected' ? formatTimer(elapsedSec) : callState.callStatus}
           </span>
           {screenProtectionEnabled && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-400/30 text-[10px] font-semibold text-blue-200 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/15 border border-white/25 text-[10px] font-semibold text-white whitespace-nowrap">
               <Shield className="w-3 h-3" />
               <span>No Screenshot / Share</span>
             </span>
@@ -723,8 +875,8 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         <div className="flex items-center gap-2 flex-wrap">
           {isVideo && (
             <>
-              <div className="flex items-center gap-1.5 bg-white/10 border border-white/15 rounded-lg px-2 py-1 text-xs text-white">
-                <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              <div className="flex items-center gap-1.5 bg-white/15 border border-white/20 rounded-lg px-2 py-1 text-xs text-white backdrop-blur-sm">
+                <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 <select
                   aria-label="Camera clarity filter"
                   value={cameraPreset}
@@ -746,7 +898,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
                   setQualityTier(tier);
                   void applyAdaptiveBitrate(tier);
                 }}
-                className="bg-white/10 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                className="bg-white/15 border border-white/20 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none backdrop-blur-sm"
               >
                 <option value="auto" className="text-slate-900">Adaptive</option>
                 <option value="hd" className="text-slate-900">Ultra HD</option>
@@ -758,7 +910,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
                   type="button"
                   onClick={togglePiP}
                   aria-label="Picture in Picture"
-                  className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+                  className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors"
                 >
                   <PictureInPicture2 className="w-4 h-4" />
                 </button>
@@ -768,36 +920,46 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         </div>
       </div>
 
-      {/* Center Peer Identity (visible during audio calls or while ringing) */}
+      {/* Center Peer Identity (visible during audio calls, ringing, or until remote video frame arrives) */}
       <div className="relative z-10 flex flex-col items-center justify-center text-center px-6">
-        {(!isVideo || callState.callStatus !== 'connected') && (
+        {showAuroraBackdrop && (
           <>
-            <Avatar
-              name={peer?.fullName || 'Contact'}
-              src={peer?.profilePicture}
-              size="xl"
-            />
-            <h2 className="font-display text-2xl font-bold mt-4 text-white">
+            <div className="relative">
+              <div
+                aria-hidden="true"
+                className="absolute -inset-3 rounded-full bg-gradient-to-tr from-pink-500/50 via-purple-400/40 to-cyan-400/50 blur-xl animate-pulse"
+              />
+              <div className="relative rounded-full ring-2 ring-white/40 shadow-2xl">
+                <Avatar
+                  name={peer?.fullName || 'Contact'}
+                  src={peer?.profilePicture}
+                  size="xl"
+                />
+              </div>
+            </div>
+            <h2 className="font-display text-2xl font-bold mt-5 text-white drop-shadow-sm">
               {peer?.fullName || 'Private Contact'}
             </h2>
-            <p className="text-sm text-slate-300 mt-1">
+            <p className="text-sm text-white/85 mt-1.5 font-medium">
               {callState.callStatus === 'ringing'
                 ? isCaller
                   ? `Calling (${activeCall.callType})...`
                   : `Incoming ${activeCall.callType} call`
-                : formatTimer(elapsedSec)}
+                : isVideo && !hasRemoteVideo
+                  ? `Connecting video · ${formatTimer(elapsedSec)}`
+                  : formatTimer(elapsedSec)}
             </p>
           </>
         )}
 
         {mediaError && (
-          <div className="mt-4 max-w-md rounded-xl bg-rose-500/20 border border-rose-400/40 px-4 py-2.5 text-xs text-rose-100">
+          <div className="mt-4 max-w-md rounded-xl bg-rose-500/25 border border-rose-300/40 px-4 py-2.5 text-xs text-white backdrop-blur-sm">
             {mediaError}
           </div>
         )}
 
         {networkState === 'reconnecting' && (
-          <div className="mt-4 flex items-center gap-2 text-xs text-amber-300">
+          <div className="mt-4 flex items-center gap-2 text-xs text-amber-200 bg-black/30 px-3 py-1.5 rounded-xl">
             <RefreshCw className="w-3.5 h-3.5 animate-spin" />
             <span>Network interruption detected. Attempting ICE recovery...</span>
           </div>
@@ -806,21 +968,40 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
 
       {/* Local Video Preview (PiP Corner) */}
       {isVideo && (
-        <div className="relative z-10 self-end mx-6 mb-4 w-28 sm:w-36 aspect-[3/4] rounded-2xl overflow-hidden border border-white/20 bg-slate-900 shadow-lg">
+        <div className="relative z-10 self-end mx-6 mb-4 w-28 sm:w-36 aspect-[3/4] rounded-2xl overflow-hidden border border-white/30 bg-gradient-to-br from-indigo-900/90 via-purple-900/90 to-cyan-900/90 shadow-xl backdrop-blur-md">
           <video
             ref={localVideoRef}
             autoPlay
             muted
             playsInline
+            controls={false}
+            poster={TRANSPARENT_POSTER}
             disablePictureInPicture={screenProtectionEnabled}
             disableRemotePlayback={screenProtectionEnabled}
             draggable={false}
+            onLoadedData={(e) => {
+              if (e.currentTarget.videoWidth > 0) setHasLocalVideo(true);
+            }}
+            onPlaying={(e) => {
+              if (e.currentTarget.videoWidth > 0) setHasLocalVideo(true);
+            }}
+            onResize={(e) => {
+              if (e.currentTarget.videoWidth > 0) setHasLocalVideo(true);
+            }}
             onContextMenu={(e) => {
               if (screenProtectionEnabled) e.preventDefault();
             }}
-            className={`w-full h-full object-cover select-none ${facingMode === 'user' ? '-scale-x-100' : ''} ${camOff ? 'hidden' : ''}`}
+            className={`w-full h-full object-cover select-none transition-opacity duration-200 ${
+              facingMode === 'user' ? '-scale-x-100' : ''
+            } ${camOff || !hasLocalVideo ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
           />
-          {!camOff && cameraPreset !== 'natural' && (
+          {!camOff && !hasLocalVideo && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-[11px] text-white/80">
+              <Video className="w-5 h-5 text-cyan-300 animate-pulse" />
+              <span>Camera...</span>
+            </div>
+          )}
+          {!camOff && hasLocalVideo && cameraPreset !== 'natural' && (
             <div className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-950/70 text-[9px] font-medium text-sky-300 pointer-events-none">
               {cameraPreset === 's26_ultra'
                 ? 'S26 Ultra'
@@ -830,7 +1011,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
             </div>
           )}
           {camOff && (
-            <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+            <div className="absolute inset-0 flex items-center justify-center text-xs text-white/75">
               Camera off
             </div>
           )}
@@ -864,8 +1045,8 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
               type="button"
               onClick={toggleMic}
               aria-label={micMuted ? 'Unmute microphone' : 'Mute microphone'}
-              className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
-                micMuted ? 'bg-white text-slate-900' : 'bg-white/15 hover:bg-white/25 text-white'
+              className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors backdrop-blur-sm ${
+                micMuted ? 'bg-white text-slate-900' : 'bg-white/20 hover:bg-white/30 text-white'
               }`}
             >
               {micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
@@ -875,8 +1056,8 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
               type="button"
               onClick={toggleSpeaker}
               aria-label={speakerMuted ? 'Unmute speaker' : 'Mute speaker'}
-              className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
-                speakerMuted ? 'bg-white text-slate-900' : 'bg-white/15 hover:bg-white/25 text-white'
+              className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors backdrop-blur-sm ${
+                speakerMuted ? 'bg-white text-slate-900' : 'bg-white/20 hover:bg-white/30 text-white'
               }`}
             >
               {speakerMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
@@ -888,8 +1069,8 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
                   type="button"
                   onClick={toggleCam}
                   aria-label={camOff ? 'Turn camera on' : 'Turn camera off'}
-                  className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
-                    camOff ? 'bg-white text-slate-900' : 'bg-white/15 hover:bg-white/25 text-white'
+                  className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors backdrop-blur-sm ${
+                    camOff ? 'bg-white text-slate-900' : 'bg-white/20 hover:bg-white/30 text-white'
                   }`}
                 >
                   {camOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
@@ -899,7 +1080,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
                   disabled={isSwitchingCamera}
                   onClick={() => void switchCamera()}
                   aria-label="Switch front or rear camera"
-                  className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors disabled:opacity-50"
+                  className="w-12 h-12 rounded-full bg-white/20 hover:bg-white/30 text-white flex items-center justify-center transition-colors disabled:opacity-50 backdrop-blur-sm"
                 >
                   <SwitchCamera className={`w-5 h-5 ${isSwitchingCamera ? 'animate-spin' : ''}`} />
                 </button>

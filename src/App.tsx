@@ -92,7 +92,7 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { AndroidSourceModal } from './components/AndroidSourceModal';
 import { AuthView } from './components/AuthView';
 import { Avatar } from './components/Avatar';
-import { CallOverlay } from './components/CallOverlay';
+import { CallOverlay, preloadIceServers } from './components/CallOverlay';
 import { ChatWindow } from './components/ChatWindow';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ScreenPrivacyGuard } from './components/ScreenPrivacyGuard';
@@ -175,6 +175,9 @@ export default function App() {
   const [newChatSelfMatched, setNewChatSelfMatched] = useState(false);
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [chatOverlayOpen, setChatOverlayOpen] = useState(false);
+  const navDepthRef = useRef(0);
+  const ignoringPopCountRef = useRef(0);
   const notifiedCallIdsRef = useRef<Set<string>>(new Set());
   const [browserNotifPerm, setBrowserNotifPerm] = useState<string>(() => {
     if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
@@ -638,10 +641,22 @@ export default function App() {
     };
   }, [firebaseUser, isVerifiedSession]);
 
-  // Keep Android background keep-alive foreground service aligned with signed-in session
+  // Keep Android background keep-alive foreground service & native Firestore call sync aligned with signed-in session
   useEffect(() => {
-    window.ClaroAndroid?.setSignedIn?.(Boolean(firebaseUser && isVerifiedSession));
+    const activeSession = Boolean(firebaseUser && isVerifiedSession);
+    window.ClaroAndroid?.setSignedIn?.(activeSession);
+    if (activeSession && firebaseUser) {
+      window.ClaroAndroid?.setAuthSession?.(firebaseUser.uid, firebaseUser.refreshToken || '');
+      void preloadIceServers();
+    } else {
+      window.ClaroAndroid?.setAuthSession?.('', '');
+    }
   }, [firebaseUser, isVerifiedSession]);
+
+  // Ensure native Android screen protection stays synced even across maintenance/admin transitions
+  useEffect(() => {
+    window.ClaroAndroid?.setScreenProtectionEnabled?.(screenProtectionEnabled);
+  }, [screenProtectionEnabled]);
 
   // Attach real-time Firestore listeners once verified (no public directory dump)
   useEffect(() => {
@@ -1375,6 +1390,104 @@ export default function App() {
   const isStaffUser = userRole === 'primary_admin' || userRole === 'admin' || userRole === 'moderator';
   const canBypassMaintenance = userRole === 'primary_admin' || userRole === 'admin';
 
+  // Mobile hardware/gesture Back button navigation via History API stack
+  const desiredNavDepth = useMemo(() => {
+    if (!firebaseUser || !isVerifiedSession || (maintenanceMode && !canBypassMaintenance)) return 0;
+    let depth = 0;
+    if (activeTab !== 'chats') depth += 1;
+    if (selectedChatId) depth += 1;
+    if (showAdmin) depth += 1;
+    if (showNewChatModal) depth += 1;
+    if (showPhoneImportModal) depth += 1;
+    if (showAndroidModal) depth += 1;
+    if (showNotifications) depth += 1;
+    if (chatOverlayOpen && selectedChatId) depth += 1;
+    return depth;
+  }, [
+    activeTab,
+    canBypassMaintenance,
+    chatOverlayOpen,
+    firebaseUser,
+    isVerifiedSession,
+    maintenanceMode,
+    selectedChatId,
+    showAdmin,
+    showAndroidModal,
+    showNewChatModal,
+    showNotifications,
+    showPhoneImportModal,
+  ]);
+
+  useEffect(() => {
+    if (desiredNavDepth > navDepthRef.current) {
+      const delta = desiredNavDepth - navDepthRef.current;
+      for (let i = 0; i < delta; i += 1) {
+        navDepthRef.current += 1;
+        window.history.pushState({ voxaNavDepth: navDepthRef.current }, '');
+      }
+    } else if (desiredNavDepth < navDepthRef.current) {
+      const delta = navDepthRef.current - desiredNavDepth;
+      navDepthRef.current = desiredNavDepth;
+      ignoringPopCountRef.current += delta;
+      window.history.go(-delta);
+    }
+  }, [desiredNavDepth]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (ignoringPopCountRef.current > 0) {
+        ignoringPopCountRef.current -= 1;
+        return;
+      }
+      navDepthRef.current = Math.max(0, navDepthRef.current - 1);
+
+      if (chatOverlayOpen && selectedChatId) {
+        window.dispatchEvent(new CustomEvent('voxa:close-chat-overlay'));
+        return;
+      }
+      if (showAndroidModal) {
+        setShowAndroidModal(false);
+        return;
+      }
+      if (showPhoneImportModal) {
+        setShowPhoneImportModal(false);
+        return;
+      }
+      if (showNewChatModal) {
+        setShowNewChatModal(false);
+        return;
+      }
+      if (showNotifications) {
+        setShowNotifications(false);
+        return;
+      }
+      if (showAdmin) {
+        setShowAdmin(false);
+        return;
+      }
+      if (selectedChatId) {
+        setSelectedChatId(null);
+        setChatOverlayOpen(false);
+        return;
+      }
+      if (activeTab !== 'chats') {
+        setActiveTab('chats');
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [
+    activeTab,
+    chatOverlayOpen,
+    selectedChatId,
+    showAdmin,
+    showAndroidModal,
+    showNewChatModal,
+    showNotifications,
+    showPhoneImportModal,
+  ]);
+
   // Sync mobile phone contacts against registered Voxa accounts (batched discoverablePhone queries)
   const matchSyncedContactsToVoxa = useCallback(
     async (list: SyncedPhoneContact[]) => {
@@ -2104,10 +2217,10 @@ export default function App() {
       <aside className="hidden lg:flex flex-col justify-between w-20 bg-slate-50 dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 py-5 items-center shrink-0">
         <div className="flex flex-col items-center gap-6">
           <img
-            src="/src/assets/images/voxa_logo_3d_1795849866407.jpg"
+            src="/src/assets/images/voxa_solid_logo_1795886097171.jpg"
             alt="Voxa"
             referrerPolicy="no-referrer"
-            className="w-10 h-10 rounded-xl object-cover ring-1 ring-slate-200 dark:ring-slate-700 shadow-sm"
+            className="w-10 h-10 rounded-xl object-cover ring-1 ring-blue-500/30 shadow-sm"
           />
 
           <nav className="flex flex-col gap-2" aria-label="Main Navigation">
@@ -3373,7 +3486,11 @@ export default function App() {
               isBlocked={Boolean(selectedPeer && blockedSet.has(selectedPeer.uid))}
               allContacts={knownContactsList}
               screenProtectionEnabled={screenProtectionEnabled}
-              onBackMobile={() => setSelectedChatId(null)}
+              onOverlayOpenChange={setChatOverlayOpen}
+              onBackMobile={() => {
+                setChatOverlayOpen(false);
+                setSelectedChatId(null);
+              }}
               onStartCall={handleStartCall}
               onToggleBlock={handleToggleBlock}
               onSubmitReport={handleSubmitReport}
