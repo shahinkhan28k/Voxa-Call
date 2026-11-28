@@ -241,7 +241,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                   ) : null}
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                  Self-contained installable Voxa Android package (<span className="font-mono">{releaseInfo?.apkFileName || 'voxa-v1.3.3.apk'}</span>) with native FLAG_SECURE screenshot/screen-share lock, background call ringing, hardware Back navigation, and fast HD calling.
+                  Self-contained installable Voxa Android package (<span className="font-mono">{releaseInfo?.apkFileName || 'voxa-v1.3.4.apk'}</span>) with native FLAG_SECURE screenshot/screen-share lock, background call ringing, hardware Back navigation, and fast HD calling.
                 </p>
               </div>
               <button
@@ -250,7 +250,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 onClick={() =>
                   void triggerBinaryDownload(
                     '/api/download-apk',
-                    releaseInfo?.apkFileName || 'voxa-v1.3.3.apk',
+                    releaseInfo?.apkFileName || 'voxa-v1.3.4.apk',
                     'apk'
                   )
                 }
@@ -259,8 +259,8 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 <Download className="w-4 h-4" />
                 <span>
                   {downloadingType === 'apk'
-                    ? `Downloading ${releaseInfo?.apkFileName || 'voxa-v1.3.3.apk'}...`
-                    : `Download APK (${releaseInfo?.apkFileName || 'voxa-v1.3.3.apk'})`}
+                    ? `Downloading ${releaseInfo?.apkFileName || 'voxa-v1.3.4.apk'}...`
+                    : `Download APK (${releaseInfo?.apkFileName || 'voxa-v1.3.4.apk'})`}
                 </span>
               </button>
             </div>
@@ -289,7 +289,7 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 onClick={() =>
                   void triggerBinaryDownload(
                     '/api/download-aab',
-                    releaseInfo?.aabFileName || 'voxa-v1.3.3.aab',
+                    releaseInfo?.aabFileName || 'voxa-v1.3.4.aab',
                     'aab'
                   )
                 }
@@ -298,8 +298,8 @@ export const AndroidSourceModal: React.FC<AndroidSourceModalProps> = ({ onClose 
                 <Download className="w-4 h-4" />
                 <span>
                   {downloadingType === 'aab'
-                    ? `Downloading ${releaseInfo?.aabFileName || 'voxa-v1.3.3.aab'}...`
-                    : `Download Play Store AAB (${releaseInfo?.aabFileName || 'voxa-v1.3.3.aab'})`}
+                    ? `Downloading ${releaseInfo?.aabFileName || 'voxa-v1.3.4.aab'}...`
+                    : `Download Play Store AAB (${releaseInfo?.aabFileName || 'voxa-v1.3.4.aab'})`}
                 </span>
               </button>
             </div>
