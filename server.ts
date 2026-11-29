@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -11,13 +12,15 @@ import { WebSocketServer, WebSocket } from 'ws';
 dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
-const ADMIN_EMAIL = 'djskshahin544@gmail.com';
+const ADMIN_EMAIL = 'shahinkhan28vvv@gmail.com';
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const VAPID_KEYS_PATH = path.resolve(DATA_DIR, 'vapid-keys.json');
 const PUSH_SUBS_PATH = path.resolve(DATA_DIR, 'push-subscriptions.json');
 const ANDROID_SOURCE_DIR = path.resolve(process.cwd(), 'android-source');
 const ANDROID_RELEASES_DIR = path.resolve(process.cwd(), 'android-releases');
+const ANDROID_BUILD_INFO_PATH = path.resolve(ANDROID_RELEASES_DIR, 'build-info.json');
+const ANDROID_BUILD_SCRIPT = path.resolve(process.cwd(), 'scripts', 'build-android.mjs');
 const FIREBASE_CONFIG_PATH = path.resolve(process.cwd(), 'firebase-applet-config.json');
 
 if (!fs.existsSync(UPLOADS_DIR)) {
@@ -217,7 +220,7 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Allow Web, Render, Firebase Hosting, and Android bundled WebView origins to reach /api/* and /uploads/*
+// Allow Web and Firebase Hosting origins to reach /api/* and /uploads/*
 app.use(['/api', '/uploads'], (req, res, next) => {
   const origin = req.headers.origin;
   const fbConfig = loadFirebaseConfig();
@@ -226,8 +229,7 @@ app.use(['/api', '/uploads'], (req, res, next) => {
     origin &&
     (/^https?:\/\/localhost(:\d+)?$/.test(origin) ||
       /^https:\/\/[a-z0-9.\-]+\.run\.app$/.test(origin) ||
-      origin === fbOrigin ||
-      origin === 'https://claro-calls.onrender.com')
+      origin === fbOrigin)
   ) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-File-Name, X-File-Type');
@@ -573,17 +575,25 @@ app.get('/api/health', async (req, res) => {
   });
 });
 
-// Android Native Source Code Viewer API (reads strictly from ./android-source)
+const ANDROID_EXCLUDED_NAMES = new Set([
+  '.gradle',
+  'build',
+  'keystore.properties',
+  'local.properties',
+]);
+
 function collectAndroidFiles(dir: string, baseDir: string): Array<{ path: string; content: string }> {
   if (!fs.existsSync(dir)) return [];
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   const results: Array<{ path: string; content: string }> = [];
   for (const entry of entries) {
+    if (ANDROID_EXCLUDED_NAMES.has(entry.name)) continue;
     const full = path.resolve(dir, entry.name);
     if (!full.startsWith(baseDir + path.sep)) continue;
     if (entry.isDirectory()) {
       results.push(...collectAndroidFiles(full, baseDir));
     } else if (entry.isFile()) {
+      if (/\.(png|jpg|jpeg|webp|keystore|jks|apk|aab)$/i.test(entry.name)) continue;
       const rel = path.relative(baseDir, full).replace(/\\/g, '/');
       results.push({ path: rel, content: fs.readFileSync(full, 'utf8') });
     }
@@ -591,13 +601,159 @@ function collectAndroidFiles(dir: string, baseDir: string): Array<{ path: string
   return results;
 }
 
-function resolveReleaseFile(primaryName: string, fallbackName: string): string {
-  const primaryPath = path.resolve(ANDROID_RELEASES_DIR, primaryName);
-  if (primaryPath.startsWith(ANDROID_RELEASES_DIR + path.sep) && fs.existsSync(primaryPath)) {
-    return primaryPath;
-  }
-  return path.resolve(ANDROID_RELEASES_DIR, fallbackName);
+function hasAndroidToolchain(): boolean {
+  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || '/opt/android-sdk';
+  const gradle = '/opt/gradle/gradle-8.10.2/bin/gradle';
+  const javaHome =
+    process.env.JAVA_HOME ||
+    (fs.existsSync('/usr/lib/jvm/java-17-openjdk-amd64')
+      ? '/usr/lib/jvm/java-17-openjdk-amd64'
+      : '/usr/lib/jvm/java-17-openjdk');
+  return fs.existsSync(sdk) && fs.existsSync(gradle) && fs.existsSync(javaHome);
 }
+
+interface AndroidBuildInfo {
+  appName: string;
+  packageName: string;
+  versionName: string;
+  versionCode: number;
+  minSdk: number;
+  targetSdk: number;
+  androidRange: string;
+  websiteHash: string;
+  builtAt: string;
+  signingCertSha256?: string;
+  liveAppUrl: string;
+  apk?: { filename: string; sizeBytes: number; sha256: string };
+  aab?: { filename: string; sizeBytes: number; sha256: string };
+}
+
+function readAndroidBuildInfo(): AndroidBuildInfo | null {
+  try {
+    if (!fs.existsSync(ANDROID_BUILD_INFO_PATH)) return null;
+    return JSON.parse(fs.readFileSync(ANDROID_BUILD_INFO_PATH, 'utf8')) as AndroidBuildInfo;
+  } catch {
+    return null;
+  }
+}
+
+let androidBuildInProgress: Promise<{ ok: boolean; error?: string }> | null = null;
+
+function runAndroidBuild(force = false): Promise<{ ok: boolean; error?: string }> {
+  if (androidBuildInProgress) return androidBuildInProgress;
+  if (!fs.existsSync(ANDROID_BUILD_SCRIPT) || !hasAndroidToolchain()) {
+    return Promise.resolve({ ok: false, error: 'Android build toolchain is not available on this host.' });
+  }
+
+  androidBuildInProgress = new Promise((resolve) => {
+    const args = [ANDROID_BUILD_SCRIPT];
+    if (force) args.push('--force');
+    execFile(process.execPath, args, { cwd: process.cwd(), timeout: 10 * 60 * 1000 }, (err, _stdout, stderr) => {
+      androidBuildInProgress = null;
+      if (err) {
+        resolve({ ok: false, error: stderr || err.message });
+      } else {
+        resolve({ ok: true });
+      }
+    });
+  });
+  return androidBuildInProgress;
+}
+
+app.get('/api/android/status', async (req, res) => {
+  const token = extractBearerToken(req);
+  const user = await verifyFirebaseIdToken(token);
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+
+  const apkPath = path.resolve(ANDROID_RELEASES_DIR, 'voxa-release.apk');
+  const aabPath = path.resolve(ANDROID_RELEASES_DIR, 'voxa-release.aab');
+  const info = readAndroidBuildInfo();
+  const apkReady = fs.existsSync(apkPath) && fs.statSync(apkPath).size > 100_000;
+  const aabReady = fs.existsSync(aabPath) && fs.statSync(aabPath).size > 100_000;
+  const isPrimaryAdmin = Boolean(user.email === ADMIN_EMAIL && user.emailVerified);
+  const isAdmin = isPrimaryAdmin || (await isDelegatedFirestoreAdmin(user.uid, token));
+
+  res.json({
+    apkReady,
+    aabReady,
+    building: Boolean(androidBuildInProgress),
+    canRebuildOnServer: isAdmin && hasAndroidToolchain(),
+    buildInfo: info,
+  });
+});
+
+app.post('/api/android/rebuild', async (req, res) => {
+  const token = extractBearerToken(req);
+  const user = await verifyFirebaseIdToken(token);
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+  const isPrimaryAdmin = Boolean(user.email === ADMIN_EMAIL && user.emailVerified);
+  const isAdmin = isPrimaryAdmin || (await isDelegatedFirestoreAdmin(user.uid, token));
+  if (!isAdmin) {
+    res.status(403).json({ error: 'Admin permission required' });
+    return;
+  }
+
+  const result = await runAndroidBuild(true);
+  if (!result.ok) {
+    res.status(500).json({ error: result.error || 'Android build failed' });
+    return;
+  }
+  res.json({ ok: true, buildInfo: readAndroidBuildInfo() });
+});
+
+app.get('/api/download-android/apk', async (req, res) => {
+  const token = extractBearerToken(req);
+  const user = await verifyFirebaseIdToken(token);
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+
+  const apkPath = path.resolve(ANDROID_RELEASES_DIR, 'voxa-release.apk');
+  if (!fs.existsSync(apkPath)) {
+    res.status(404).json({ error: 'APK build not ready yet' });
+    return;
+  }
+
+  const info = readAndroidBuildInfo();
+  const filename = info?.apk?.filename || 'voxa-release.apk';
+  const stat = fs.statSync(apkPath);
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Content-Length', String(stat.size));
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(apkPath);
+});
+
+app.get('/api/download-android/aab', async (req, res) => {
+  const token = extractBearerToken(req);
+  const user = await verifyFirebaseIdToken(token);
+  if (!user) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+
+  const aabPath = path.resolve(ANDROID_RELEASES_DIR, 'voxa-release.aab');
+  if (!fs.existsSync(aabPath)) {
+    res.status(404).json({ error: 'AAB build not ready yet' });
+    return;
+  }
+
+  const info = readAndroidBuildInfo();
+  const filename = info?.aab?.filename || 'voxa-playstore.aab';
+  const stat = fs.statSync(aabPath);
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Content-Length', String(stat.size));
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(aabPath);
+});
 
 app.get('/api/android-source', async (req, res) => {
   const token = extractBearerToken(req);
@@ -606,8 +762,23 @@ app.get('/api/android-source', async (req, res) => {
     res.status(401).json({ error: 'Authentication required' });
     return;
   }
+  const fbConfig = loadFirebaseConfig();
+  const info = readAndroidBuildInfo();
   const files = collectAndroidFiles(ANDROID_SOURCE_DIR, ANDROID_SOURCE_DIR);
-  res.json({ files });
+  res.json({
+    files,
+    meta: {
+      appName: 'Voxa',
+      packageName: 'com.claro.app',
+      versionName: info?.versionName || '1.4.0',
+      versionCode: info?.versionCode || 20,
+      minSdk: 24,
+      targetSdk: 35,
+      androidRange: 'Android 7.0 (API 24) – Android 15+ (API 35)',
+      firebaseProjectId: fbConfig?.projectId || '',
+      liveAppUrl: 'https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app',
+    },
+  });
 });
 
 app.get('/api/download-android-source', async (req, res) => {
@@ -624,6 +795,10 @@ app.get('/api/download-android-source', async (req, res) => {
     zip.file(`android-source/${f.path}`, f.content);
   }
 
+  const fbPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+  if (fs.existsSync(fbPath)) {
+    zip.file('firebase-applet-config.json', fs.readFileSync(fbPath, 'utf8'));
+  }
   const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
   if (fs.existsSync(rulesPath)) {
     zip.file('firestore.rules', fs.readFileSync(rulesPath, 'utf8'));
@@ -637,73 +812,6 @@ app.get('/api/download-android-source', async (req, res) => {
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', 'attachment; filename="voxa-android-project.zip"');
   res.send(buffer);
-});
-
-app.get('/api/android-releases', async (req, res) => {
-  const token = extractBearerToken(req);
-  const user = await verifyFirebaseIdToken(token);
-  if (!user) {
-    res.status(401).json({ error: 'Authentication required' });
-    return;
-  }
-
-  const apkPath = resolveReleaseFile('voxa-release.apk', 'claro-release.apk');
-  const aabPath = resolveReleaseFile('voxa-release.aab', 'claro-release.aab');
-
-  res.json({
-    appName: 'Voxa',
-    packageName: 'com.claro.messenger',
-    versionName: '1.3.6',
-    versionCode: 19,
-    minSdk: 24,
-    targetSdk: 35,
-    apkFileName: 'voxa-v1.3.6.apk',
-    aabFileName: 'voxa-v1.3.6.aab',
-    apkReady: fs.existsSync(apkPath),
-    apkSizeBytes: fs.existsSync(apkPath) ? fs.statSync(apkPath).size : 0,
-    aabReady: fs.existsSync(aabPath),
-    aabSizeBytes: fs.existsSync(aabPath) ? fs.statSync(aabPath).size : 0,
-  });
-});
-
-app.get('/api/download-apk', async (req, res) => {
-  const token = extractBearerToken(req);
-  const user = await verifyFirebaseIdToken(token);
-  if (!user) {
-    res.status(401).json({ error: 'Authentication required' });
-    return;
-  }
-
-  const apkPath = resolveReleaseFile('voxa-release.apk', 'claro-release.apk');
-  if (!apkPath.startsWith(ANDROID_RELEASES_DIR + path.sep) || !fs.existsSync(apkPath)) {
-    res.status(404).json({ error: 'APK package not found' });
-    return;
-  }
-
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.6.apk"');
-  res.sendFile(apkPath);
-});
-
-app.get('/api/download-aab', async (req, res) => {
-  const token = extractBearerToken(req);
-  const user = await verifyFirebaseIdToken(token);
-  if (!user) {
-    res.status(401).json({ error: 'Authentication required' });
-    return;
-  }
-
-  const aabPath = resolveReleaseFile('voxa-release.aab', 'claro-release.aab');
-  if (!aabPath.startsWith(ANDROID_RELEASES_DIR + path.sep) || !fs.existsSync(aabPath)) {
-    res.status(404).json({ error: 'AAB bundle not found' });
-    return;
-  }
-
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Type', 'application/octet-stream');
-  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.6.aab"');
-  res.sendFile(aabPath);
 });
 
 async function startServer() {
@@ -932,14 +1040,26 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.resolve(distDir, 'index.html'));
     });
   }
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Voxa server running on http://0.0.0.0:${PORT}`);
+    if (hasAndroidToolchain()) {
+      void runAndroidBuild(false);
+    }
   });
 }
 

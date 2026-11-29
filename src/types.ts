@@ -1,6 +1,6 @@
 import type { Timestamp } from 'firebase/firestore';
 
-export const ADMIN_EMAIL = 'djskshahin544@gmail.com';
+export const ADMIN_EMAIL = 'shahinkhan28vvv@gmail.com';
 
 export const VALIDATION_LIMITS = {
   NAME_MAX: 100,

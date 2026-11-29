@@ -1,6 +1,6 @@
 {
-  "packageId": "com.claro.messenger",
-  "host": "ais-pre-b5rfsqx33h6p7pkvpamtsn-1013638628418.asia-southeast1.run.app",
+  "packageId": "com.claro.app",
+  "host": "ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app",
   "name": "Voxa",
   "launcherName": "Voxa",
   "display": "standalone",
@@ -8,10 +8,11 @@
   "navigationColor": "#091326",
   "backgroundColor": "#091326",
   "startUrl": "/",
-  "iconUrl": "https://ais-pre-b5rfsqx33h6p7pkvpamtsn-1013638628418.asia-southeast1.run.app/pwa-512x512.png",
-  "maskableIconUrl": "https://ais-pre-b5rfsqx33h6p7pkvpamtsn-1013638628418.asia-southeast1.run.app/pwa-maskable-512x512.png",
-  "appVersionName": "1.3.6",
-  "appVersionCode": 19,
+  "iconUrl": "https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app/pwa-512x512.png",
+  "maskableIconUrl": "https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app/pwa-maskable-512x512.png",
+  "minSdkVersion": 24,
+  "appVersionName": "1.4.0",
+  "appVersionCode": 20,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli"
 }

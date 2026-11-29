@@ -20,5 +20,5 @@
 8. **Value Poisoning**: `chats/{chatId}` update with `lastMessage` = 5000 chars -> DENIED (`isValidChat`).
 9. **Timestamp Backdating**: `messages/{msgId}` create with `createdAt` = yesterday -> DENIED (`createdAt == request.time`).
 10. **State Reopening**: `calls/{callId}` update from `ended` back to `connected` by participant -> DENIED (terminal state lock).
-11. **Unverified Email Spoof**: Request where `email == 'shahinkhan28ddd@gmail.com'` and `email_verified == false` -> DENIED (`email_verified == true`).
+11. **Unverified Email Spoof**: Request where `email == 'shahinkhan28vvv@gmail.com'` and `email_verified == false` -> DENIED (`email_verified == true`).
 12. **Shadow Field Update**: `users/{uid}` update injecting `role: 'superadmin'` -> DENIED (`affectedKeys().hasOnly(...)`).

@@ -2,9 +2,11 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 export const RENDER_BACKEND_ORIGIN =
   import.meta.env.VITE_BACKEND_ORIGIN ||
-  'https://ais-pre-b5rfsqx33h6p7pkvpamtsn-1013638628418.asia-southeast1.run.app';
+  (typeof window !== 'undefined'
+    ? window.location.origin
+    : 'https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app');
 export const FIREBASE_AUTH_HOST =
-  firebaseConfig.authDomain || 'ai-studio-applet-webapp-22060.firebaseapp.com';
+  firebaseConfig.authDomain || 'ai-studio-applet-webapp-913d5.firebaseapp.com';
 
 export function isAndroidWebViewRuntime(): boolean {
   if (typeof window === 'undefined') return false;

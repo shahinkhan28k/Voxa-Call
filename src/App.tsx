@@ -90,7 +90,7 @@ import type {
 } from './types';
 import { ADMIN_EMAIL, VALIDATION_LIMITS } from './types';
 import { AdminDashboard } from './components/AdminDashboard';
-import { AndroidSourceModal } from './components/AndroidSourceModal';
+import { AndroidBuildModal } from './components/AndroidBuildModal';
 import { AuthView, PendingProfileMeta } from './components/AuthView';
 import { Avatar } from './components/Avatar';
 import { CallOverlay, preloadIceServers } from './components/CallOverlay';
@@ -2548,15 +2548,6 @@ export default function App() {
         </div>
 
         <div className="flex flex-col items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setShowAndroidModal(true)}
-            aria-label="Play Store AAB and APK Export"
-            title="Play Store .AAB / .APK Export"
-            className="w-10 h-10 rounded-xl flex items-center justify-center bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
-          >
-            <Smartphone className="w-5 h-5" />
-          </button>
           {isStaffUser && (
             <button
               type="button"
@@ -2651,15 +2642,6 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-1.5 relative">
-              <button
-                type="button"
-                onClick={() => setShowAndroidModal(true)}
-                title="Play Store .AAB & .APK Download"
-                className="px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 text-xs font-medium flex items-center gap-1 hover:bg-emerald-100 dark:hover:bg-emerald-900/60"
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>APK / AAB</span>
-              </button>
               {isStaffUser && (
                 <button
                   type="button"
@@ -3707,7 +3689,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* Android Native Source & Admin Console */}
+              {/* App Install & Admin Console */}
               <div className="space-y-2.5 pt-4 border-t border-slate-200 dark:border-slate-800">
                 <PWAInstallButton />
 
@@ -3717,7 +3699,7 @@ export default function App() {
                   className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium flex items-center justify-center gap-2 transition-colors"
                 >
                   <Smartphone className="w-4 h-4" />
-                  <span>Play Store .AAB &amp; .APK Download Center</span>
+                  <span>Android App (.APK / .AAB) Download</span>
                 </button>
 
                 {isStaffUser && (
@@ -3840,14 +3822,6 @@ export default function App() {
                 >
                   <Plus className="w-4 h-4" />
                   <span>Start Private Chat</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowAndroidModal(true)}
-                  className="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700 flex items-center gap-2"
-                >
-                  <Smartphone className="w-4 h-4" />
-                  <span>Play Store .AAB / .APK</span>
                 </button>
                 {isStaffUser && (
                   <button
@@ -4125,8 +4099,7 @@ export default function App() {
         />
       )}
 
-      {/* Android Native Source Explorer */}
-      {showAndroidModal && <AndroidSourceModal onClose={() => setShowAndroidModal(false)} />}
+      {showAndroidModal && <AndroidBuildModal onClose={() => setShowAndroidModal(false)} />}
     </div>
   );
 }

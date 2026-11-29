@@ -1,11 +1,13 @@
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "com.claro.app",
       "sha256_cert_fingerprints": [
-        "REPLACE_WITH_YOUR_PLAY_CONSOLE_APP_SIGNING_SHA256"
+        "B3:62:80:B3:58:52:17:08:A5:DA:AB:B9:B6:EE:DA:B3:14:C7:69:7A:02:3B:39:DA:4B:3C:4E:31:F3:1F:F2:65"
       ]
     }
   }

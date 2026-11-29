@@ -47,7 +47,7 @@ service cloud.firestore {
     function isPrimaryAdmin() {
       return isSignedIn()
         && 'email' in request.auth.token
-        && request.auth.token.email == 'djskshahin544@gmail.com'
+        && request.auth.token.email == 'shahinkhan28vvv@gmail.com'
         && 'email_verified' in request.auth.token
         && request.auth.token.email_verified == true;
     }
@@ -648,7 +648,7 @@ service cloud.firestore {
         && (isPrimaryAdmin() || (
           isOwner(uid)
           && 'email' in request.auth.token
-          && request.auth.token.email == 'djskshahin544@gmail.com'
+          && request.auth.token.email == 'shahinkhan28vvv@gmail.com'
           && 'email_verified' in request.auth.token
           && request.auth.token.email_verified == true
         ))

@@ -1,125 +1,453 @@
 package com.claro.app
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Application
+import android.app.Dialog
+import android.app.DownloadManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.Message
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.ChatBubble
-import androidx.compose.material.icons.filled.Contacts
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.firebase.FirebaseApp
 
 class ClaroApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        FirebaseApp.initializeApp(this)
+        if (FirebaseApp.getApps(this).isEmpty()) {
+            runCatching { FirebaseApp.initializeApp(this) }
+        }
     }
 }
-
-private val ModernBlue = Color(0xFF2563EB)
-
-private val LightColors = lightColorScheme(
-    primary = ModernBlue,
-    onPrimary = Color.White,
-    background = Color(0xFFFFFFFF),
-    surface = Color(0xFFF8FAFC),
-    onBackground = Color(0xFF0F172A),
-    onSurface = Color(0xFF0F172A)
-)
-
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF3B82F6),
-    onPrimary = Color.White,
-    background = Color(0xFF0B1120),
-    surface = Color(0xFF111827),
-    onBackground = Color(0xFFF8FAFC),
-    onSurface = Color(0xFFF8FAFC)
-)
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        private const val APP_URL =
+            "https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app"
+        private const val FIREBASE_AUTH_HOST =
+            "ai-studio-applet-webapp-913d5.firebaseapp.com"
+    }
+
+    private lateinit var rootLayout: FrameLayout
+    private lateinit var webView: WebView
+    private lateinit var offlineOverlay: LinearLayout
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
+    private var authPopupDialog: Dialog? = null
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = filePathCallback
+        filePathCallback = null
+        if (callback == null) return@registerForActivityResult
+
+        val uris: Array<Uri>? = if (result.resultCode == RESULT_OK) {
+            val data = result.data
+            val clip = data?.clipData
+            when {
+                clip != null && clip.itemCount > 0 ->
+                    Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+                data?.data != null -> arrayOf(data.data!!)
+                else -> null
+            }
+        } else {
+            null
+        }
+        callback.onReceiveValue(uris)
+    }
+
+    private val runtimePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val req = pendingWebPermissionRequest
+        pendingWebPermissionRequest = null
+        if (req != null) {
+            val allGranted = grants.values.all { it }
+            if (allGranted) {
+                req.grant(req.resources)
+            } else {
+                req.deny()
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            val darkTheme = isSystemInDarkTheme()
-            MaterialTheme(colorScheme = if (darkTheme) DarkColors else LightColors) {
-                ClaroHomeShell()
-            }
-        }
-    }
 
-    @JavascriptInterface
-    fun setScreenProtectionEnabled(enabled: Boolean) {
-        getSharedPreferences("voxa_prefs", MODE_PRIVATE)
-            .edit()
-            .putBoolean("screen_protection", enabled)
-            .apply()
-        runOnUiThread {
-            if (enabled) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        rootLayout = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#091326"))
+        }
+
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#091326"))
+        }
+
+        offlineOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(64, 64, 64, 64)
+            setBackgroundColor(Color.parseColor("#091326"))
+            visibility = View.GONE
+
+            addView(TextView(this@MainActivity).apply {
+                text = "Voxa Connection Interrupted"
+                textSize = 20f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "Please check your internet connection and tap Retry."
+                textSize = 14f
+                setTextColor(Color.parseColor("#94A3B8"))
+                gravity = Gravity.CENTER
+                setPadding(0, 20, 0, 40)
+            })
+            addView(Button(this@MainActivity).apply {
+                text = "Retry"
+                setOnClickListener {
+                    visibility = View.GONE
+                    webView.reload()
+                }
+            })
+        }
+
+        rootLayout.addView(webView)
+        rootLayout.addView(offlineOverlay)
+        setContentView(rootLayout)
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
+        val prefs = getSharedPreferences("voxa_prefs", MODE_PRIVATE)
+        if (prefs.getBoolean("screen_protection", false)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
+        configureWebSettings(webView.settings)
+        webView.addJavascriptInterface(ClaroAndroidBridge(), "ClaroAndroid")
+
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                runCatching {
+                    val req = DownloadManager.Request(Uri.parse(url)).apply {
+                        setMimeType(mimetype)
+                        addRequestHeader("User-Agent", userAgent)
+                        val cookie = CookieManager.getInstance().getCookie(url)
+                        if (!cookie.isNullOrBlank()) {
+                            addRequestHeader("Cookie", cookie)
+                        }
+                        val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
+                        setTitle(filename)
+                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
+                    }
+                    val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                    dm.enqueue(req)
+                    Toast.makeText(this, "Downloading file...", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                }
             } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
-        }
-    }
-
-    @JavascriptInterface
-    fun setAuthSession(uid: String?, refreshToken: String?) {
-        val cleanUid = uid?.trim().orEmpty()
-        val editor = getSharedPreferences("voxa_prefs", MODE_PRIVATE).edit()
-        if (cleanUid.isNotEmpty()) {
-            editor.putString("auth_uid", cleanUid)
-            editor.putString("auth_refresh", refreshToken ?: "")
-            editor.putBoolean("signed_in", true)
-        } else {
-            editor.remove("auth_uid")
-            editor.remove("auth_refresh")
-            editor.putBoolean("signed_in", false)
-        }
-        editor.apply()
-    }
-}
-
-@Composable
-fun ClaroHomeShell() {
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf(
-        "Chats" to Icons.Default.ChatBubble,
-        "Calls" to Icons.Default.Call,
-        "Contacts" to Icons.Default.Contacts,
-        "Settings" to Icons.Default.Settings
-    )
-
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                tabs.forEachIndexed { index, (label, icon) ->
-                    NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        icon = { Icon(icon, contentDescription = label) },
-                        label = { Text(label) }
-                    )
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 }
             }
         }
-    ) { padding ->
-        Surface(modifier = Modifier.padding(padding)) {
-            when (selectedTab) {
-                0 -> Text("Chats — Connected to Firestore /chats")
-                1 -> Text("Calls — Connected to WebRTC /calls")
-                2 -> Text("Contacts — Phone Contact Sync & /userDirectory")
-                3 -> Text("Settings — Persistent Avatar, Privacy, Theme, Security")
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val url = request?.url ?: return false
+                val host = url.host.orEmpty()
+                if (
+                    host.endsWith(".run.app") ||
+                    host == FIREBASE_AUTH_HOST ||
+                    host == "accounts.google.com"
+                ) {
+                    return false
+                }
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, url))
+                }
+                return true
             }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                offlineOverlay.visibility = View.GONE
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    offlineOverlay.visibility = View.VISIBLE
+                }
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val popupWebView = WebView(this@MainActivity).apply {
+                    configureWebSettings(settings)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                }
+                val dialog = Dialog(this@MainActivity, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen).apply {
+                    setContentView(popupWebView)
+                    setOnDismissListener {
+                        popupWebView.destroy()
+                        authPopupDialog = null
+                    }
+                }
+                popupWebView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        v: WebView?,
+                        req: WebResourceRequest?
+                    ): Boolean = false
+                }
+                popupWebView.webChromeClient = object : WebChromeClient() {
+                    override fun onCloseWindow(window: WebView?) {
+                        dialog.dismiss()
+                    }
+                }
+                authPopupDialog?.dismiss()
+                authPopupDialog = dialog
+                dialog.show()
+
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                transport.webView = popupWebView
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                authPopupDialog?.dismiss()
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val needed = mutableListOf<String>()
+                if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA)
+                        != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        needed.add(Manifest.permission.CAMERA)
+                    }
+                }
+                if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        needed.add(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+                if (needed.isEmpty()) {
+                    runOnUiThread { request.grant(request.resources) }
+                } else {
+                    pendingWebPermissionRequest = request
+                    runtimePermissionLauncher.launch(needed.toTypedArray())
+                }
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                this@MainActivity.filePathCallback?.onReceiveValue(null)
+                this@MainActivity.filePathCallback = filePathCallback
+                val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                return try {
+                    fileChooserLauncher.launch(intent)
+                    true
+                } catch (_: Exception) {
+                    this@MainActivity.filePathCallback = null
+                    false
+                }
+            }
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+
+        requestStartupPermissions()
+
+        val initialCallId = intent?.getStringExtra("callId")
+        val targetUrl = if (!initialCallId.isNullOrBlank()) {
+            "$APP_URL/?callId=$initialCallId"
+        } else {
+            APP_URL
+        }
+        webView.loadUrl(targetUrl)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebSettings(settings: WebSettings) {
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.allowFileAccess = true
+        settings.allowContentAccess = true
+        settings.setSupportMultipleWindows(true)
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        val cleanUa = settings.userAgentString
+            .replace("; wv)", ")")
+            .replace(" Version/4.0", "")
+        settings.userAgentString = "$cleanUa VoxaAndroid/${BuildConfig.VERSION_NAME}"
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val callId = intent.getStringExtra("callId")
+        if (!callId.isNullOrBlank()) {
+            webView.loadUrl("$APP_URL/?callId=$callId")
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.evaluateJavascript(
+            "window.__onClaroAndroidVisibilityChange && window.__onClaroAndroidVisibilityChange(true);",
+            null
+        )
+    }
+
+    override fun onPause() {
+        webView.evaluateJavascript(
+            "window.__onClaroAndroidVisibilityChange && window.__onClaroAndroidVisibilityChange(false);",
+            null
+        )
+        super.onPause()
+    }
+
+    private fun requestStartupPermissions() {
+        val perms = mutableListOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            runtimePermissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    inner class ClaroAndroidBridge {
+        @JavascriptInterface
+        fun setScreenProtectionEnabled(enabled: Boolean) {
+            getSharedPreferences("voxa_prefs", MODE_PRIVATE)
+                .edit()
+                .putBoolean("screen_protection", enabled)
+                .apply()
+            runOnUiThread {
+                if (enabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setSignedIn(signedIn: Boolean) {
+            getSharedPreferences("voxa_prefs", MODE_PRIVATE)
+                .edit()
+                .putBoolean("signed_in", signedIn)
+                .apply()
+        }
+
+        @JavascriptInterface
+        fun setAuthSession(uid: String?, refreshToken: String?) {
+            val cleanUid = uid?.trim().orEmpty()
+            val editor = getSharedPreferences("voxa_prefs", MODE_PRIVATE).edit()
+            if (cleanUid.isNotEmpty()) {
+                editor.putString("auth_uid", cleanUid)
+                editor.putString("auth_refresh", refreshToken ?: "")
+                editor.putBoolean("signed_in", true)
+            } else {
+                editor.remove("auth_uid")
+                editor.remove("auth_refresh")
+                editor.putBoolean("signed_in", false)
+            }
+            editor.apply()
         }
     }
 }

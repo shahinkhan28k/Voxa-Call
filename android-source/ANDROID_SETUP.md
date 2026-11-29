@@ -1,41 +1,15 @@
-# Voxa Android (v1.3.6 · versionCode 19) — Play Store AAB, APK & Folder Guide
+# Voxa Android (Android 7.0 – Android 15+)
 
-## Exact Folder Locations (Where to Place & Find Files)
-1. **Place your Firebase config file here:**
-   - `android-source/app/google-services.json` (from Firebase project `ai-studio-applet-webapp-22060`)
-2. **Place your release signing keystore here (never commit to Git):**
-   - `android-source/app/voxa-release.jks`
-3. **Generated APK & AAB output folders (after building):**
-   - **Play Store App Bundle (`.aab`)**: `android-source/app/build/outputs/bundle/release/app-release.aab`
-   - **Installable Android APK (`.apk`)**: `android-source/app/build/outputs/apk/release/app-release.apk`
-   - **Debug APK (for quick phone testing)**: `android-source/app/build/outputs/apk/debug/app-debug.apk`
+- **Package ID**: `com.claro.app`
+- **Supported Android Versions**: Android 7.0 (`minSdk = 24`) through Android 15+ (`targetSdk = 35`, `compileSdk = 35`)
+- **Live Web App URL**: `https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app`
+- **Firebase Project**: `ai-studio-applet-webapp-913d5`
 
----
+## Automated Server Build (`.apk` & Play Store `.aab`)
 
-## Method A: Native Android Project (Kotlin + Jetpack Compose)
-1. Open the extracted `android-source/` folder in **Android Studio**.
-2. Download `google-services.json` from Firebase Console (`ai-studio-applet-webapp-22060` / `com.claro.app`) and place it in `android-source/app/google-services.json`.
-3. In Firebase Console -> **Authentication -> Sign-in method**, enable **Google**, **Email/Password**, and **Phone** (add your SHA-1 / SHA-256 fingerprint).
-4. Build APK and Play Store AAB from Android Studio (**Build -> Generate Signed Bundle / APK**) or terminal:
-   ```bash
-   # Build Debug APK
-   ./gradlew assembleDebug
-
-   # Build Signed Release APK
-   ./gradlew assembleRelease
-
-   # Build Signed Play Store App Bundle (.aab)
-   ./gradlew bundleRelease
-   ```
-5. Upload `app/build/outputs/bundle/release/app-release.aab` directly to **Google Play Console**.
-
----
-
-## Method B: Instant Play Store AAB / APK from the Voxa PWA (Bubblewrap)
-Because the Voxa web app includes a full Web App Manifest and Service Worker with Web Push call alerts, you can also package it directly into a signed `.aab` and `.apk` using Google's Bubblewrap CLI:
-```bash
-npm install -g @bubblewrap/cli
-bubblewrap init --manifest="https://ais-pre-b5rfsqx33h6p7pkvpamtsn-1013638628418.asia-southeast1.run.app/manifest.webmanifest"
-bubblewrap build
-```
-Bubblewrap outputs `app-release-signed.apk` and `app-release-bundle.aab` in the current working folder, ready for Play Console upload.
+Whenever the website is built (`npm run build`) or updated via the Admin console on a host with JDK 17 + Android SDK 35 + Gradle:
+- `scripts/build-android.mjs` automatically increments `versionCode` in `version.properties`, signs both release artifacts with the persistent upload keystore in `.data/`, and writes:
+  - `android-releases/voxa-release.apk` (installable universal APK for Android 7.0 – 15+)
+  - `android-releases/voxa-release.aab` (Google Play Console App Bundle)
+  - `android-releases/build-info.json`
+- Because `MainActivity.kt` loads the live HTTPS app URL directly with no-cache HTML delivery, any website updates also appear immediately inside installed Android apps without requiring users to reinstall.

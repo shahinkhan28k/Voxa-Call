@@ -1,0 +1,23 @@
+{
+  "appName": "Voxa",
+  "packageName": "com.claro.app",
+  "versionName": "1.4.1",
+  "versionCode": 21,
+  "minSdk": 24,
+  "targetSdk": 35,
+  "androidRange": "Android 7.0 (API 24) – Android 15+ (API 35)",
+  "websiteHash": "958ac2ffd7bdecfa",
+  "builtAt": "2026-11-29T04:02:19.497Z",
+  "signingCertSha256": "B3:62:80:B3:58:52:17:08:A5:DA:AB:B9:B6:EE:DA:B3:14:C7:69:7A:02:3B:39:DA:4B:3C:4E:31:F3:1F:F2:65",
+  "liveAppUrl": "https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app",
+  "apk": {
+    "filename": "voxa-v1.4.1-android.apk",
+    "sizeBytes": 2177149,
+    "sha256": "141e645f033310744d8a25e0dc1ee7f8089cf047e00f80049cc8bc9028549acc"
+  },
+  "aab": {
+    "filename": "voxa-v1.4.1-playstore.aab",
+    "sizeBytes": 2677334,
+    "sha256": "915dcfee52d5e398bb90e439fea2f024cf13bdb45c2a5a00c3576b3059f6f1ad"
+  }
+}
