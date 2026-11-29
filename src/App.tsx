@@ -150,6 +150,7 @@ export default function App() {
   const [screenProtectionEnabled, setScreenProtectionEnabled] = useState(false);
   const [myPrivateKey, setMyPrivateKey] = useState<CryptoKey | null>(null);
   const [myPublicJwk, setMyPublicJwk] = useState<string>('');
+  const [initError, setInitError] = useState<Error | null>(null);
 
   const [peerProfiles, setPeerProfiles] = useState<Record<string, UserDirectoryEntry>>({});
   const [chats, setChats] = useState<ChatDoc[]>([]);
@@ -348,19 +349,33 @@ export default function App() {
       setUserProfile(null);
       setUserRole('user');
       setMaintenanceMode(false);
+      setInitError(null);
       return;
     }
 
     let cancelled = false;
     (async () => {
+      let opType: OperationType = OperationType.GET;
+      let opPath: string | null = `users/${firebaseUser.uid}`;
       try {
+        const tokenResult = await firebaseUser.getIdTokenResult().catch(() => null);
+        if (cancelled) return;
+        if (firebaseUser.emailVerified && !tokenResult?.claims?.email_verified) {
+          await firebaseUser.getIdToken(true).catch(() => {});
+          if (cancelled) return;
+        }
+
         const keyResult = await ensureDeviceKeyPair(firebaseUser.uid);
         if (cancelled) return;
         setMyPrivateKey(keyResult.privateKey);
         setMyPublicJwk(keyResult.publicKeyJwkString);
+        const safePublicKeyJwk =
+          keyResult.publicKeyJwkString.length <= 2048 ? keyResult.publicKeyJwkString : '';
 
         const userRef = doc(db, 'users', firebaseUser.uid);
         const dirRef = doc(db, 'userDirectory', firebaseUser.uid);
+        opType = OperationType.GET;
+        opPath = `users/${firebaseUser.uid}`;
         const snap = await getDoc(userRef);
         const cachedAvatar = localStorage.getItem(`voxa_avatar_${firebaseUser.uid}`) || '';
 
@@ -380,12 +395,13 @@ export default function App() {
         };
 
         const isPhoneAuth = isInternalPhoneAuthEmail(firebaseUser.email);
-        const resolvedEmail = isPhoneAuth ? '' : (firebaseUser.email || '');
-        const resolvedPhone =
+        const resolvedEmail = (isPhoneAuth ? '' : (firebaseUser.email || '')).slice(0, 160);
+        const resolvedPhone = (
           mergedMeta.phoneNumber ||
           firebaseUser.phoneNumber ||
           extractPhoneFromInternalEmail(firebaseUser.email) ||
-          '';
+          ''
+        ).slice(0, 32);
         const validBirthYear =
           typeof mergedMeta.birthYear === 'number' &&
           Number.isInteger(mergedMeta.birthYear) &&
@@ -395,11 +411,13 @@ export default function App() {
             : undefined;
 
         if (!snap.exists()) {
-          const defaultName =
+          const rawDefaultName = (
             mergedMeta.fullName ||
             firebaseUser.displayName ||
             (isPhoneAuth ? resolvedPhone : firebaseUser.email?.split('@')[0]) ||
-            'Voxa User';
+            'Voxa User'
+          ).trim();
+          const defaultName = (rawDefaultName || 'Voxa User').slice(0, VALIDATION_LIMITS.NAME_MAX);
           const baseUser =
             mergedMeta.username ||
             (isPhoneAuth
@@ -415,9 +433,11 @@ export default function App() {
             localStorage.setItem(`voxa_avatar_${firebaseUser.uid}`, initialAvatar);
           }
 
+          opType = OperationType.CREATE;
+          opPath = `users/${firebaseUser.uid}`;
           await setDoc(userRef, {
             uid: firebaseUser.uid,
-            fullName: defaultName.slice(0, VALIDATION_LIMITS.NAME_MAX),
+            fullName: defaultName,
             username: cleanUsername,
             email: resolvedEmail,
             phoneNumber: resolvedPhone,
@@ -433,14 +453,16 @@ export default function App() {
             readReceipts: true,
             notificationsEnabled: true,
             lowDataMode: false,
-            publicKeyJwk: keyResult.publicKeyJwkString,
+            publicKeyJwk: safePublicKeyJwk,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
 
+          opType = OperationType.CREATE;
+          opPath = `userDirectory/${firebaseUser.uid}`;
           await setDoc(dirRef, {
             uid: firebaseUser.uid,
-            fullName: defaultName.slice(0, VALIDATION_LIMITS.NAME_MAX),
+            fullName: defaultName,
             username: cleanUsername,
             usernameLower: cleanUsername.toLowerCase(),
             profilePicture: initialAvatar,
@@ -450,17 +472,17 @@ export default function App() {
             accountStatus: 'active',
             discoverableEmail: resolvedEmail.toLowerCase(),
             discoverablePhone: resolvedPhone,
-            publicKeyJwk: keyResult.publicKeyJwkString,
+            publicKeyJwk: safePublicKeyJwk,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
           localStorage.removeItem('voxa_pending_meta');
         } else {
           const existing = snap.data() as UserPrivate;
-          const existingEmail = isInternalPhoneAuthEmail(existing.email)
-            ? ''
-            : existing.email || resolvedEmail;
-          const existingPhone = existing.phoneNumber || resolvedPhone;
+          const existingEmail = (
+            isInternalPhoneAuthEmail(existing.email) ? '' : existing.email || resolvedEmail
+          ).slice(0, 160);
+          const existingPhone = (existing.phoneNumber || resolvedPhone).slice(0, 32);
           const rawPersistedAvatar =
             existing.profilePicture ||
             mergedMeta.profilePicture ||
@@ -480,60 +502,96 @@ export default function App() {
           const initialOnline: OnlineStatus =
             isAppActiveNow && existing.showOnlineStatus !== false ? 'online' : 'offline';
 
-          const userUpdates: Record<string, unknown> = {
+          opType = OperationType.UPDATE;
+          opPath = `users/${firebaseUser.uid}`;
+          await updateDoc(userRef, {
             onlineStatus: initialOnline,
             lastSeen: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          };
+          });
+
+          const profilePatch: Record<string, unknown> = {};
           if (!existing.profilePicture && persistedAvatar) {
-            userUpdates.profilePicture = persistedAvatar;
+            profilePatch.profilePicture = persistedAvatar;
           }
           if (validBirthYear !== undefined && !existing.birthYear) {
-            userUpdates.birthYear = validBirthYear;
+            profilePatch.birthYear = validBirthYear;
           }
           if (isInternalPhoneAuthEmail(existing.email)) {
-            userUpdates.email = '';
+            profilePatch.email = '';
             if (existingPhone && !existing.phoneNumber) {
-              userUpdates.phoneNumber = existingPhone;
-              userUpdates.showPhone = true;
+              profilePatch.phoneNumber = existingPhone;
             }
           }
-          await updateDoc(userRef, userUpdates);
+          if (Object.keys(profilePatch).length > 0) {
+            profilePatch.updatedAt = serverTimestamp();
+            await updateDoc(userRef, profilePatch);
+          }
 
+          if (isInternalPhoneAuthEmail(existing.email) && existingPhone && !existing.phoneNumber) {
+            await updateDoc(userRef, {
+              showPhone: true,
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          if (safePublicKeyJwk && existing.publicKeyJwk !== safePublicKeyJwk) {
+            await updateDoc(userRef, {
+              publicKeyJwk: safePublicKeyJwk,
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          const syncedName =
+            (existing.fullName || firebaseUser.displayName || 'Voxa User')
+              .trim()
+              .slice(0, VALIDATION_LIMITS.NAME_MAX) || 'Voxa User';
+          const syncedUsername = sanitizeUsername(
+            existing.username || `user_${firebaseUser.uid.slice(0, 6)}`,
+            firebaseUser.uid
+          );
+          const syncedAbout = (existing.about || 'Available on Voxa').slice(0, VALIDATION_LIMITS.ABOUT_MAX);
+          const syncedDiscoverableEmail = (
+            existing.showEmail !== false ? existingEmail.toLowerCase() : ''
+          ).slice(0, 160);
+          const syncedDiscoverablePhone = (
+            existing.showPhone !== false ? existingPhone : ''
+          ).slice(0, 32);
+
+          opType = OperationType.GET;
+          opPath = `userDirectory/${firebaseUser.uid}`;
           const dirSnap = await getDoc(dirRef);
           if (!dirSnap.exists()) {
+            opType = OperationType.CREATE;
+            opPath = `userDirectory/${firebaseUser.uid}`;
             await setDoc(dirRef, {
               uid: firebaseUser.uid,
-              fullName: existing.fullName || firebaseUser.displayName || 'Voxa User',
-              username: existing.username,
-              usernameLower: existing.username.toLowerCase(),
+              fullName: syncedName,
+              username: syncedUsername,
+              usernameLower: syncedUsername.toLowerCase(),
               profilePicture: persistedAvatar,
-              about: existing.about || 'Available on Voxa',
+              about: syncedAbout,
               onlineStatus: initialOnline,
               lastSeen: serverTimestamp(),
               accountStatus: existing.accountStatus || 'active',
-              discoverableEmail:
-                existing.showEmail !== false ? existingEmail.toLowerCase() : '',
-              discoverablePhone: existing.showPhone !== false ? existingPhone : '',
-              publicKeyJwk: keyResult.publicKeyJwkString,
+              discoverableEmail: syncedDiscoverableEmail,
+              discoverablePhone: syncedDiscoverablePhone,
+              publicKeyJwk: safePublicKeyJwk,
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
           } else {
-            const syncedUsername = sanitizeUsername(
-              existing.username || `user_${firebaseUser.uid.slice(0, 6)}`,
-              firebaseUser.uid
-            );
+            opType = OperationType.UPDATE;
+            opPath = `userDirectory/${firebaseUser.uid}`;
             const dirUpdates: Record<string, unknown> = {
-              fullName: existing.fullName || firebaseUser.displayName || 'Voxa User',
+              fullName: syncedName,
               username: syncedUsername,
               usernameLower: syncedUsername.toLowerCase(),
               onlineStatus: initialOnline,
               lastSeen: serverTimestamp(),
-              discoverableEmail:
-                existing.showEmail !== false ? existingEmail.toLowerCase() : '',
-              discoverablePhone: existing.showPhone !== false ? existingPhone : '',
-              publicKeyJwk: keyResult.publicKeyJwkString,
+              discoverableEmail: syncedDiscoverableEmail,
+              discoverablePhone: syncedDiscoverablePhone,
+              publicKeyJwk: safePublicKeyJwk,
               updatedAt: serverTimestamp(),
             };
             if (persistedAvatar) {
@@ -545,9 +603,13 @@ export default function App() {
         }
 
         // Bootstrap primary admin role record if main admin signed in
+        opType = OperationType.GET;
+        opPath = `admins/${firebaseUser.uid}`;
         const adminSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
         if (firebaseUser.email === ADMIN_EMAIL && firebaseUser.emailVerified) {
           if (!adminSnap.exists()) {
+            opType = OperationType.CREATE;
+            opPath = `admins/${firebaseUser.uid}`;
             await setDoc(doc(db, 'admins', firebaseUser.uid), {
               uid: firebaseUser.uid,
               email: ADMIN_EMAIL,
@@ -564,8 +626,15 @@ export default function App() {
         } else if (!cancelled) {
           setUserRole('user');
         }
+        if (!cancelled) setInitError(null);
       } catch (err) {
-        console.error('Initialization error:', err);
+        try {
+          handleFirestoreError(err, opType, opPath);
+        } catch (wrapped) {
+          if (!cancelled) {
+            setInitError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+          }
+        }
       }
     })();
 
@@ -2318,6 +2387,10 @@ export default function App() {
         }}
       />
     );
+  }
+
+  if (initError) {
+    throw initError;
   }
 
   const safeAuthLabel = isInternalPhoneAuthEmail(firebaseUser.email)

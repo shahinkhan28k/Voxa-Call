@@ -27,10 +27,13 @@ service cloud.firestore {
 
     function isVerifiedUser() {
       return isSignedIn() && (
-        request.auth.token.email_verified == true ||
-        request.auth.token.phone_number != null ||
+        ('email_verified' in request.auth.token && request.auth.token.email_verified == true) ||
+        ('phone_number' in request.auth.token && request.auth.token.phone_number != null) ||
         (
+          'firebase' in request.auth.token &&
+          'sign_in_provider' in request.auth.token.firebase &&
           request.auth.token.firebase.sign_in_provider == 'password' &&
+          'email' in request.auth.token &&
           request.auth.token.email is string &&
           request.auth.token.email.matches('^phone\\.[0-9]{7,15}@voxa\\.phone$')
         )
@@ -42,7 +45,11 @@ service cloud.firestore {
     }
 
     function isPrimaryAdmin() {
-      return isSignedIn() && request.auth.token.email == 'djskshahin544@gmail.com' && request.auth.token.email_verified == true;
+      return isSignedIn()
+        && 'email' in request.auth.token
+        && request.auth.token.email == 'djskshahin544@gmail.com'
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true;
     }
 
     function isAdmin() {
@@ -351,7 +358,7 @@ service cloud.firestore {
 
     match /userDirectory/{userId} {
       allow get: if isValidId(userId) && isSignedIn();
-      allow list: if isStaff() || (isSignedIn() && request.query.limit != null && request.query.limit <= 15);
+      allow list: if (isSignedIn() && request.query.limit != null && request.query.limit <= 15) || isStaff();
       allow create: if isValidId(userId)
         && isVerifiedUser()
         && isValidDirectoryEntry(incoming())
@@ -638,7 +645,13 @@ service cloud.firestore {
       allow get: if isValidId(uid) && isSignedIn() && (isOwner(uid) || isStaff());
       allow list: if isStaff();
       allow create: if isValidId(uid)
-        && (isPrimaryAdmin() || (isOwner(uid) && request.auth.token.email == 'djskshahin544@gmail.com' && request.auth.token.email_verified == true))
+        && (isPrimaryAdmin() || (
+          isOwner(uid)
+          && 'email' in request.auth.token
+          && request.auth.token.email == 'djskshahin544@gmail.com'
+          && 'email_verified' in request.auth.token
+          && request.auth.token.email_verified == true
+        ))
         && isValidAdminRole(incoming())
         && incoming().uid == uid
         && incoming().createdAt == request.time;

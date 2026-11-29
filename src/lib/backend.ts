@@ -2,7 +2,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 export const RENDER_BACKEND_ORIGIN =
   import.meta.env.VITE_BACKEND_ORIGIN ||
-  'https://ais-pre-pmm4sdo3vpxlxnehfyiqbp-166259264476.asia-east1.run.app';
+  'https://ais-pre-b5rfsqx33h6p7pkvpamtsn-1013638628418.asia-southeast1.run.app';
 export const FIREBASE_AUTH_HOST =
   firebaseConfig.authDomain || 'ai-studio-applet-webapp-22060.firebaseapp.com';
 

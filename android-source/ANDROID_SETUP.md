@@ -1,4 +1,4 @@
-# Voxa Android (v1.3.4 · versionCode 17) — Play Store AAB, APK & Folder Guide
+# Voxa Android (v1.3.6 · versionCode 19) — Play Store AAB, APK & Folder Guide
 
 ## Exact Folder Locations (Where to Place & Find Files)
 1. **Place your Firebase config file here:**
@@ -35,7 +35,7 @@
 Because the Voxa web app includes a full Web App Manifest and Service Worker with Web Push call alerts, you can also package it directly into a signed `.aab` and `.apk` using Google's Bubblewrap CLI:
 ```bash
 npm install -g @bubblewrap/cli
-bubblewrap init --manifest="https://ais-pre-pmm4sdo3vpxlxnehfyiqbp-166259264476.asia-east1.run.app/manifest.webmanifest"
+bubblewrap init --manifest="https://ais-pre-b5rfsqx33h6p7pkvpamtsn-1013638628418.asia-southeast1.run.app/manifest.webmanifest"
 bubblewrap build
 ```
 Bubblewrap outputs `app-release-signed.apk` and `app-release-bundle.aab` in the current working folder, ready for Play Console upload.

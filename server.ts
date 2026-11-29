@@ -653,12 +653,12 @@ app.get('/api/android-releases', async (req, res) => {
   res.json({
     appName: 'Voxa',
     packageName: 'com.claro.messenger',
-    versionName: '1.3.4',
-    versionCode: 17,
+    versionName: '1.3.6',
+    versionCode: 19,
     minSdk: 24,
     targetSdk: 35,
-    apkFileName: 'voxa-v1.3.4.apk',
-    aabFileName: 'voxa-v1.3.4.aab',
+    apkFileName: 'voxa-v1.3.6.apk',
+    aabFileName: 'voxa-v1.3.6.aab',
     apkReady: fs.existsSync(apkPath),
     apkSizeBytes: fs.existsSync(apkPath) ? fs.statSync(apkPath).size : 0,
     aabReady: fs.existsSync(aabPath),
@@ -682,7 +682,7 @@ app.get('/api/download-apk', async (req, res) => {
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.4.apk"');
+  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.6.apk"');
   res.sendFile(apkPath);
 });
 
@@ -702,7 +702,7 @@ app.get('/api/download-aab', async (req, res) => {
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Type', 'application/octet-stream');
-  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.4.aab"');
+  res.setHeader('Content-Disposition', 'attachment; filename="voxa-v1.3.6.aab"');
   res.sendFile(aabPath);
 });
 
