@@ -229,6 +229,7 @@ app.use(['/api', '/uploads'], (req, res, next) => {
     origin &&
     (/^https?:\/\/localhost(:\d+)?$/.test(origin) ||
       /^https:\/\/[a-z0-9.\-]+\.run\.app$/.test(origin) ||
+      origin === 'https://voxa-call.onrender.com' ||
       origin === fbOrigin)
   ) {
     res.setHeader('Access-Control-Allow-Origin', origin);
@@ -580,6 +581,7 @@ const ANDROID_EXCLUDED_NAMES = new Set([
   'build',
   'keystore.properties',
   'local.properties',
+  'www',
 ]);
 
 function collectAndroidFiles(dir: string, baseDir: string): Array<{ path: string; content: string }> {

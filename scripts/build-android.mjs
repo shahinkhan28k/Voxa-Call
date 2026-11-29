@@ -5,6 +5,8 @@ import path from 'node:path';
 
 const ROOT = process.cwd();
 const ANDROID_DIR = path.resolve(ROOT, 'android-source');
+const ASSETS_WWW_DIR = path.resolve(ANDROID_DIR, 'app', 'src', 'main', 'assets', 'www');
+const DIST_DIR = path.resolve(ROOT, 'dist');
 const RELEASES_DIR = path.resolve(ROOT, 'android-releases');
 const DATA_DIR = path.resolve(ROOT, '.data');
 const KEYSTORE_PATH = path.resolve(DATA_DIR, 'voxa-android-signing-release.jks');
@@ -49,7 +51,11 @@ function hashFile(filePath, hash) {
   hash.update(fs.readFileSync(filePath));
 }
 
-function hashDir(dirPath, hash, ignoreNames = new Set(['node_modules', 'dist', '.gradle', 'build'])) {
+function hashDir(
+  dirPath,
+  hash,
+  ignoreNames = new Set(['node_modules', 'dist', '.gradle', 'build', 'www'])
+) {
   if (!fs.existsSync(dirPath)) return;
   const entries = fs.readdirSync(dirPath, { withFileTypes: true }).sort((a, b) =>
     a.name.localeCompare(b.name)
@@ -60,7 +66,11 @@ function hashDir(dirPath, hash, ignoreNames = new Set(['node_modules', 'dist', '
     if (entry.isDirectory()) {
       hashDir(full, hash, ignoreNames);
     } else if (entry.isFile()) {
-      if (entry.name === 'version.properties' || entry.name === 'keystore.properties' || entry.name === 'local.properties') {
+      if (
+        entry.name === 'version.properties' ||
+        entry.name === 'keystore.properties' ||
+        entry.name === 'local.properties'
+      ) {
         continue;
       }
       hashFile(full, hash);
@@ -91,6 +101,49 @@ function readVersionProps() {
     if (k.trim() === 'WEBSITE_HASH') result.websiteHash = v.trim();
   }
   return result;
+}
+
+function syncDistToAssets() {
+  if (!fs.existsSync(path.resolve(DIST_DIR, 'index.html'))) {
+    console.log('[build-android] dist/ missing — building web bundle first...');
+    execFileSync(path.resolve(ROOT, 'node_modules', '.bin', 'vite'), ['build'], {
+      cwd: ROOT,
+      stdio: 'inherit',
+    });
+  }
+
+  fs.rmSync(ASSETS_WWW_DIR, { recursive: true, force: true });
+  fs.mkdirSync(ASSETS_WWW_DIR, { recursive: true });
+
+  const copyFiltered = (srcDir, destDir) => {
+    const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const srcPath = path.resolve(srcDir, entry.name);
+      const destPath = path.resolve(destDir, entry.name);
+      const rel = path.relative(DIST_DIR, srcPath).replace(/\\/g, '/');
+
+      if (
+        rel === 'assets/aistudio' ||
+        rel.startsWith('assets/aistudio/') ||
+        rel === '.well-known' ||
+        rel.startsWith('.well-known/') ||
+        rel === 'sw.js' ||
+        rel === 'registerSW.js' ||
+        /^workbox-.*\.js$/.test(entry.name)
+      ) {
+        continue;
+      }
+
+      if (entry.isDirectory()) {
+        fs.mkdirSync(destPath, { recursive: true });
+        copyFiltered(srcPath, destPath);
+      } else if (entry.isFile()) {
+        fs.copyFileSync(srcPath, destPath);
+      }
+    }
+  };
+
+  copyFiltered(DIST_DIR, ASSETS_WWW_DIR);
 }
 
 function ensureKeystore(javaHome) {
@@ -169,6 +222,10 @@ function sha256File(filePath) {
 }
 
 function main() {
+  if (process.env.VOXA_SKIP_ANDROID_POSTBUILD === '1') {
+    process.exit(0);
+  }
+
   const toolchain = resolveToolchain();
   if (!toolchain) {
     console.log('[build-android] Android SDK / JDK / Gradle not present in runtime; skipping native build.');
@@ -201,26 +258,6 @@ function main() {
     process.exit(0);
   }
 
-  const ver = readVersionProps();
-  const nextVersionCode = prevInfo ? Math.max(ver.versionCode, Number(prevInfo.versionCode || 20)) + 1 : ver.versionCode;
-  const patchVer = Math.max(0, nextVersionCode - 20);
-  const nextVersionName = `1.4.${patchVer}`;
-
-  fs.writeFileSync(
-    VERSION_PROPS_PATH,
-    `VERSION_CODE=${nextVersionCode}\nVERSION_NAME=${nextVersionName}\nWEBSITE_HASH=${websiteHash}\n`,
-    'utf8'
-  );
-
-  const { pass, sha256: certSha256 } = ensureKeystore(toolchain.javaHome);
-
-  fs.writeFileSync(LOCAL_PROPS_PATH, `sdk.dir=${toolchain.sdkDir}\n`, 'utf8');
-  fs.writeFileSync(
-    KEYSTORE_PROPS_PATH,
-    `storeFile=${KEYSTORE_PATH}\nstorePassword=${pass}\nkeyAlias=voxa_release\nkeyPassword=${pass}\n`,
-    'utf8'
-  );
-
   const lockPath = path.resolve(DATA_DIR, 'android-build.lock');
   if (fs.existsSync(lockPath)) {
     const ageMs = Date.now() - fs.statSync(lockPath).mtimeMs;
@@ -233,6 +270,30 @@ function main() {
   fs.writeFileSync(lockPath, String(process.pid), 'utf8');
 
   try {
+    syncDistToAssets();
+
+    const ver = readVersionProps();
+    const nextVersionCode = prevInfo
+      ? Math.max(ver.versionCode, Number(prevInfo.versionCode || 20)) + 1
+      : ver.versionCode;
+    const patchVer = Math.max(0, nextVersionCode - 20);
+    const nextVersionName = `1.4.${patchVer}`;
+
+    fs.writeFileSync(
+      VERSION_PROPS_PATH,
+      `VERSION_CODE=${nextVersionCode}\nVERSION_NAME=${nextVersionName}\nWEBSITE_HASH=${websiteHash}\n`,
+      'utf8'
+    );
+
+    const { pass, sha256: certSha256 } = ensureKeystore(toolchain.javaHome);
+
+    fs.writeFileSync(LOCAL_PROPS_PATH, `sdk.dir=${toolchain.sdkDir}\n`, 'utf8');
+    fs.writeFileSync(
+      KEYSTORE_PROPS_PATH,
+      `storeFile=${KEYSTORE_PATH}\nstorePassword=${pass}\nkeyAlias=voxa_release\nkeyPassword=${pass}\n`,
+      'utf8'
+    );
+
     const kotlinCacheDir = path.resolve(ANDROID_DIR, 'app', 'build', 'kotlin');
     if (fs.existsSync(kotlinCacheDir)) {
       fs.rmSync(kotlinCacheDir, { recursive: true, force: true });
@@ -253,47 +314,47 @@ function main() {
         },
       }
     );
+
+    const builtApk = path.resolve(ANDROID_DIR, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
+    const builtAab = path.resolve(ANDROID_DIR, 'app', 'build', 'outputs', 'bundle', 'release', 'app-release.aab');
+
+    if (!fs.existsSync(builtApk) || !fs.existsSync(builtAab)) {
+      throw new Error('Gradle completed without producing app-release.apk and app-release.aab');
+    }
+
+    if (!fs.existsSync(RELEASES_DIR)) fs.mkdirSync(RELEASES_DIR, { recursive: true });
+    fs.copyFileSync(builtApk, apkOut);
+    fs.copyFileSync(builtAab, aabOut);
+
+    const info = {
+      appName: 'Voxa',
+      packageName: 'com.claro.app',
+      versionName: nextVersionName,
+      versionCode: nextVersionCode,
+      minSdk: 24,
+      targetSdk: 35,
+      androidRange: 'Android 7.0 (API 24) – Android 15+ (API 35)',
+      websiteHash,
+      builtAt: new Date().toISOString(),
+      signingCertSha256: certSha256,
+      liveAppUrl: 'https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app',
+      apk: {
+        filename: `voxa-v${nextVersionName}-android.apk`,
+        sizeBytes: fs.statSync(apkOut).size,
+        sha256: sha256File(apkOut),
+      },
+      aab: {
+        filename: `voxa-v${nextVersionName}-playstore.aab`,
+        sizeBytes: fs.statSync(aabOut).size,
+        sha256: sha256File(aabOut),
+      },
+    };
+
+    fs.writeFileSync(BUILD_INFO_PATH, JSON.stringify(info, null, 2) + '\n', 'utf8');
+    console.log(`[build-android] Built APK (${info.apk.sizeBytes} B) & AAB (${info.aab.sizeBytes} B) successfully.`);
   } finally {
     fs.rmSync(lockPath, { force: true });
   }
-
-  const builtApk = path.resolve(ANDROID_DIR, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
-  const builtAab = path.resolve(ANDROID_DIR, 'app', 'build', 'outputs', 'bundle', 'release', 'app-release.aab');
-
-  if (!fs.existsSync(builtApk) || !fs.existsSync(builtAab)) {
-    throw new Error('Gradle completed without producing app-release.apk and app-release.aab');
-  }
-
-  if (!fs.existsSync(RELEASES_DIR)) fs.mkdirSync(RELEASES_DIR, { recursive: true });
-  fs.copyFileSync(builtApk, apkOut);
-  fs.copyFileSync(builtAab, aabOut);
-
-  const info = {
-    appName: 'Voxa',
-    packageName: 'com.claro.app',
-    versionName: nextVersionName,
-    versionCode: nextVersionCode,
-    minSdk: 24,
-    targetSdk: 35,
-    androidRange: 'Android 7.0 (API 24) – Android 15+ (API 35)',
-    websiteHash,
-    builtAt: new Date().toISOString(),
-    signingCertSha256: certSha256,
-    liveAppUrl: 'https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app',
-    apk: {
-      filename: `voxa-v${nextVersionName}-android.apk`,
-      sizeBytes: fs.statSync(apkOut).size,
-      sha256: sha256File(apkOut),
-    },
-    aab: {
-      filename: `voxa-v${nextVersionName}-playstore.aab`,
-      sizeBytes: fs.statSync(aabOut).size,
-      sha256: sha256File(aabOut),
-    },
-  };
-
-  fs.writeFileSync(BUILD_INFO_PATH, JSON.stringify(info, null, 2) + '\n', 'utf8');
-  console.log(`[build-android] Built APK (${info.apk.sizeBytes} B) & AAB (${info.aab.sizeBytes} B) successfully.`);
 }
 
 main();

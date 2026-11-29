@@ -25,6 +25,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -41,6 +42,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.firebase.FirebaseApp
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 class ClaroApplication : Application() {
     override fun onCreate() {
@@ -54,18 +59,24 @@ class ClaroApplication : Application() {
 class MainActivity : ComponentActivity() {
 
     companion object {
-        private const val APP_URL =
-            "https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app"
+        private val LIVE_CANDIDATE_URLS = listOf(
+            "https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app",
+            "https://voxa-call.onrender.com"
+        )
+        private const val LOCAL_HOST = "localhost"
+        private const val LOCAL_APP_URL = "https://localhost/index.html"
         private const val FIREBASE_AUTH_HOST =
             "ai-studio-applet-webapp-913d5.firebaseapp.com"
     }
 
+    private val probeExecutor = Executors.newSingleThreadExecutor()
     private lateinit var rootLayout: FrameLayout
     private lateinit var webView: WebView
     private lateinit var offlineOverlay: LinearLayout
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var authPopupDialog: Dialog? = null
+    private var activeBaseUrl: String = LOCAL_APP_URL
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -146,7 +157,7 @@ class MainActivity : ComponentActivity() {
                 text = "Retry"
                 setOnClickListener {
                     visibility = View.GONE
-                    webView.reload()
+                    webView.loadUrl(LOCAL_APP_URL)
                 }
             })
         }
@@ -205,6 +216,17 @@ class MainActivity : ComponentActivity() {
         }
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val url = request?.url ?: return null
+                if (url.scheme == "https" && url.host == LOCAL_HOST) {
+                    return serveLocalBundledAsset(url.path)
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -212,7 +234,9 @@ class MainActivity : ComponentActivity() {
                 val url = request?.url ?: return false
                 val host = url.host.orEmpty()
                 if (
+                    host == LOCAL_HOST ||
                     host.endsWith(".run.app") ||
+                    host == "voxa-call.onrender.com" ||
                     host == FIREBASE_AUTH_HOST ||
                     host == "accounts.google.com"
                 ) {
@@ -229,6 +253,25 @@ class MainActivity : ComponentActivity() {
                 offlineOverlay.visibility = View.GONE
             }
 
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                val status = errorResponse?.statusCode ?: 0
+                if (
+                    request?.isForMainFrame == true &&
+                    status >= 400 &&
+                    request.url?.host != LOCAL_HOST
+                ) {
+                    activeBaseUrl = LOCAL_APP_URL
+                    runOnUiThread {
+                        view?.loadUrl(buildTargetUrl(LOCAL_APP_URL, intent?.getStringExtra("callId")))
+                    }
+                }
+            }
+
             override fun onReceivedError(
                 view: WebView?,
                 request: WebResourceRequest?,
@@ -236,7 +279,14 @@ class MainActivity : ComponentActivity() {
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
-                    offlineOverlay.visibility = View.VISIBLE
+                    if (request.url?.host != LOCAL_HOST) {
+                        activeBaseUrl = LOCAL_APP_URL
+                        runOnUiThread {
+                            view?.loadUrl(buildTargetUrl(LOCAL_APP_URL, intent?.getStringExtra("callId")))
+                        }
+                    } else {
+                        offlineOverlay.visibility = View.VISIBLE
+                    }
                 }
             }
         }
@@ -252,7 +302,10 @@ class MainActivity : ComponentActivity() {
                     configureWebSettings(settings)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 }
-                val dialog = Dialog(this@MainActivity, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen).apply {
+                val dialog = Dialog(
+                    this@MainActivity,
+                    android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen
+                ).apply {
                     setContentView(popupWebView)
                     setOnDismissListener {
                         popupWebView.destroy()
@@ -344,12 +397,90 @@ class MainActivity : ComponentActivity() {
         requestStartupPermissions()
 
         val initialCallId = intent?.getStringExtra("callId")
-        val targetUrl = if (!initialCallId.isNullOrBlank()) {
-            "$APP_URL/?callId=$initialCallId"
-        } else {
-            APP_URL
+        resolveAndLoadAppUrl(initialCallId)
+    }
+
+    private fun resolveAndLoadAppUrl(initialCallId: String?) {
+        probeExecutor.execute {
+            val liveUrl = LIVE_CANDIDATE_URLS.firstOrNull { isLiveVoxaServer(it) }
+            val chosen = liveUrl ?: LOCAL_APP_URL
+            activeBaseUrl = chosen
+            val targetUrl = buildTargetUrl(chosen, initialCallId)
+            runOnUiThread {
+                webView.loadUrl(targetUrl)
+            }
         }
-        webView.loadUrl(targetUrl)
+    }
+
+    private fun isLiveVoxaServer(baseUrl: String): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("$baseUrl/api/android/status").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 2500
+                readTimeout = 2500
+                instanceFollowRedirects = false
+            }
+            val code = conn.responseCode
+            val contentType = conn.contentType.orEmpty().lowercase()
+            (code == 200 || code == 401) && contentType.contains("application/json")
+        } catch (_: Exception) {
+            false
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun buildTargetUrl(baseUrl: String, callId: String?): String {
+        val cleanCallId = callId?.trim().orEmpty()
+        return if (cleanCallId.isNotEmpty()) {
+            "$baseUrl?callId=$cleanCallId"
+        } else {
+            baseUrl
+        }
+    }
+
+    private fun serveLocalBundledAsset(rawPath: String?): WebResourceResponse? {
+        var rel = rawPath?.trimStart('/').orEmpty()
+        if (rel.isEmpty()) rel = "index.html"
+        if (rel.contains("..")) return null
+
+        val assetPath = "www/$rel"
+        val stream = try {
+            assets.open(assetPath)
+        } catch (_: IOException) {
+            if (!rel.contains('.')) {
+                try {
+                    assets.open("www/index.html")
+                } catch (_: IOException) {
+                    return null
+                }
+            } else {
+                return null
+            }
+        }
+
+        val mime = guessMimeType(if (rel.contains('.')) rel else "index.html")
+        val headers = mapOf("Cache-Control" to "no-cache")
+        return WebResourceResponse(mime, "UTF-8", 200, "OK", headers, stream)
+    }
+
+    private fun guessMimeType(path: String): String {
+        val lower = path.lowercase()
+        return when {
+            lower.endsWith(".html") -> "text/html"
+            lower.endsWith(".js") || lower.endsWith(".mjs") -> "application/javascript"
+            lower.endsWith(".css") -> "text/css"
+            lower.endsWith(".json") -> "application/json"
+            lower.endsWith(".webmanifest") -> "application/manifest+json"
+            lower.endsWith(".svg") -> "image/svg+xml"
+            lower.endsWith(".png") -> "image/png"
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+            lower.endsWith(".webp") -> "image/webp"
+            lower.endsWith(".woff2") -> "font/woff2"
+            lower.endsWith(".woff") -> "font/woff"
+            else -> "application/octet-stream"
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -374,7 +505,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         val callId = intent.getStringExtra("callId")
         if (!callId.isNullOrBlank()) {
-            webView.loadUrl("$APP_URL/?callId=$callId")
+            webView.loadUrl(buildTargetUrl(activeBaseUrl, callId))
         }
     }
 
@@ -392,6 +523,11 @@ class MainActivity : ComponentActivity() {
             null
         )
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        probeExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     private fun requestStartupPermissions() {

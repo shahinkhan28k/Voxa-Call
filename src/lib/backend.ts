@@ -2,7 +2,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 export const RENDER_BACKEND_ORIGIN =
   import.meta.env.VITE_BACKEND_ORIGIN ||
-  (typeof window !== 'undefined'
+  (typeof window !== 'undefined' && window.location.hostname !== 'localhost'
     ? window.location.origin
     : 'https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app');
 export const FIREBASE_AUTH_HOST =

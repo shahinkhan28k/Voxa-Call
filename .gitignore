@@ -12,3 +12,4 @@ android-source/app/build/
 android-source/build/
 android-source/local.properties
 android-source/keystore.properties
+android-source/app/src/main/assets/www/
