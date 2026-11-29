@@ -789,6 +789,7 @@ export default function App() {
 
   // Keep Android background keep-alive foreground service & native Firestore call sync aligned with signed-in session
   useEffect(() => {
+    if (!authReady) return;
     const activeSession = Boolean(firebaseUser && isVerifiedSession);
     window.ClaroAndroid?.setSignedIn?.(activeSession);
     if (activeSession && firebaseUser) {
@@ -797,7 +798,7 @@ export default function App() {
     } else {
       window.ClaroAndroid?.setAuthSession?.('', '');
     }
-  }, [firebaseUser, isVerifiedSession]);
+  }, [authReady, firebaseUser, isVerifiedSession]);
 
   // Ensure native Android screen protection stays synced even across maintenance/admin transitions
   useEffect(() => {

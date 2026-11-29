@@ -678,6 +678,8 @@ app.get('/api/android/status', async (req, res) => {
   const isPrimaryAdmin = Boolean(user.email === ADMIN_EMAIL && user.emailVerified);
   const isAdmin = isPrimaryAdmin || (await isDelegatedFirestoreAdmin(user.uid, token));
 
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
   res.json({
     apkReady,
     aabReady,
@@ -729,7 +731,8 @@ app.get('/api/download-android/apk', async (req, res) => {
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Content-Length', String(stat.size));
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
   res.sendFile(apkPath);
 });
 
@@ -753,7 +756,8 @@ app.get('/api/download-android/aab', async (req, res) => {
   res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Content-Length', String(stat.size));
-  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
   res.sendFile(aabPath);
 });
 

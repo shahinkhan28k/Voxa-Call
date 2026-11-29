@@ -73,7 +73,8 @@ export const AndroidBuildModal: React.FC<AndroidBuildModalProps> = ({ onClose })
         return;
       }
 
-      const res = await fetch(resolveApiUrl('/api/android/status'), {
+      const res = await fetch(resolveApiUrl(`/api/android/status?t=${Date.now()}`), {
+        cache: 'no-store',
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
@@ -109,8 +110,13 @@ export const AndroidBuildModal: React.FC<AndroidBuildModalProps> = ({ onClose })
         setErrorMsg('দয়া করে আগে সাইন ইন করুন।');
         return;
       }
-      const endpoint = type === 'apk' ? '/api/download-android/apk' : '/api/download-android/aab';
+      const cacheTag = status?.buildInfo?.versionCode || Date.now();
+      const endpoint =
+        type === 'apk'
+          ? `/api/download-android/apk?v=${cacheTag}&t=${Date.now()}`
+          : `/api/download-android/aab?v=${cacheTag}&t=${Date.now()}`;
       const res = await fetch(resolveApiUrl(endpoint), {
+        cache: 'no-store',
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {

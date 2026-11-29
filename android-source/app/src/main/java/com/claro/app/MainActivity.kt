@@ -251,6 +251,7 @@ class MainActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 offlineOverlay.visibility = View.GONE
+                CookieManager.getInstance().flush()
             }
 
             override fun onReceivedHttpError(
@@ -402,8 +403,22 @@ class MainActivity : ComponentActivity() {
 
     private fun resolveAndLoadAppUrl(initialCallId: String?) {
         probeExecutor.execute {
-            val liveUrl = LIVE_CANDIDATE_URLS.firstOrNull { isLiveVoxaServer(it) }
-            val chosen = liveUrl ?: LOCAL_APP_URL
+            val prefs = getSharedPreferences("voxa_prefs", MODE_PRIVATE)
+            val isSignedIn = prefs.getBoolean("signed_in", false)
+            val pinnedOrigin = prefs.getString("pinned_app_origin", null)
+
+            val chosen = if (isSignedIn && !pinnedOrigin.isNullOrBlank()) {
+                if (pinnedOrigin == LOCAL_APP_URL) {
+                    LOCAL_APP_URL
+                } else if (isLiveVoxaServer(pinnedOrigin)) {
+                    pinnedOrigin
+                } else {
+                    LOCAL_APP_URL
+                }
+            } else {
+                LIVE_CANDIDATE_URLS.firstOrNull { isLiveVoxaServer(it) } ?: LOCAL_APP_URL
+            }
+
             activeBaseUrl = chosen
             val targetUrl = buildTargetUrl(chosen, initialCallId)
             runOnUiThread {
@@ -522,10 +537,18 @@ class MainActivity : ComponentActivity() {
             "window.__onClaroAndroidVisibilityChange && window.__onClaroAndroidVisibilityChange(false);",
             null
         )
+        CookieManager.getInstance().flush()
         super.onPause()
     }
 
+    override fun onStop() {
+        CookieManager.getInstance().flush()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        authPopupDialog?.dismiss()
+        CookieManager.getInstance().flush()
         probeExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -564,10 +587,15 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun setSignedIn(signedIn: Boolean) {
-            getSharedPreferences("voxa_prefs", MODE_PRIVATE)
-                .edit()
-                .putBoolean("signed_in", signedIn)
-                .apply()
+            val editor = getSharedPreferences("voxa_prefs", MODE_PRIVATE).edit()
+            editor.putBoolean("signed_in", signedIn)
+            if (signedIn) {
+                editor.putString("pinned_app_origin", activeBaseUrl)
+            } else {
+                editor.remove("pinned_app_origin")
+            }
+            editor.apply()
+            CookieManager.getInstance().flush()
         }
 
         @JavascriptInterface
@@ -578,12 +606,15 @@ class MainActivity : ComponentActivity() {
                 editor.putString("auth_uid", cleanUid)
                 editor.putString("auth_refresh", refreshToken ?: "")
                 editor.putBoolean("signed_in", true)
+                editor.putString("pinned_app_origin", activeBaseUrl)
             } else {
                 editor.remove("auth_uid")
                 editor.remove("auth_refresh")
+                editor.remove("pinned_app_origin")
                 editor.putBoolean("signed_in", false)
             }
             editor.apply()
+            CookieManager.getInstance().flush()
         }
     }
 }
