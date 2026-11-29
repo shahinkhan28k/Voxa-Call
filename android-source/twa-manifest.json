@@ -11,8 +11,8 @@
   "iconUrl": "https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app/pwa-512x512.png",
   "maskableIconUrl": "https://ais-pre-s2zlsnnzn6n5ykv4mhd2yh-533598165391.asia-southeast1.run.app/pwa-maskable-512x512.png",
   "minSdkVersion": 24,
-  "appVersionName": "1.4.0",
-  "appVersionCode": 20,
+  "appVersionName": "1.5.0",
+  "appVersionCode": 25,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli"
 }

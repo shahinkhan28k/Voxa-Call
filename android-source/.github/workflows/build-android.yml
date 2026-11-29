@@ -60,7 +60,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add android-releases/voxa-release.apk android-releases/voxa-release.aab android-releases/build-info.json android-source/version.properties public/.well-known/assetlinks.json
+          git add android-releases/voxa-release.apk android-releases/voxa-release.aab android-releases/parts android-releases/build-info.json android-source/version.properties android-source/twa-manifest.json public/.well-known/assetlinks.json
           if ! git diff --cached --quiet; then
             git commit -m "chore(android): auto-update APK & AAB release [skip ci]"
             git push || true

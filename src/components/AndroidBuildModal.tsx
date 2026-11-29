@@ -198,8 +198,8 @@ export const AndroidBuildModal: React.FC<AndroidBuildModalProps> = ({ onClose })
                 Voxa Android App Download (.APK &amp; .AAB)
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {info?.packageName || 'com.claro.app'} · v{info?.versionName || '1.4.0'} (Build{' '}
-                {info?.versionCode || 20}) · {info?.androidRange || 'Android 7.0 – Android 15+'}
+                {info?.packageName || 'com.claro.app'} · v{info?.versionName || '1.5.0'} (Build{' '}
+                {info?.versionCode || 25}) · {info?.androidRange || 'Android 7.0 – Android 15+'}
               </p>
             </div>
           </div>
@@ -262,14 +262,14 @@ export const AndroidBuildModal: React.FC<AndroidBuildModalProps> = ({ onClose })
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-sm text-slate-900 dark:text-white">
                       <Smartphone className="w-4 h-4 text-emerald-600" />
-                      Android .APK
+                      Android .APK (v{info?.versionName || '1.5.0'})
                     </span>
                     <span className="text-[11px] font-mono text-slate-500">
                       {formatBytes(info?.apk?.sizeBytes)}
                     </span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    যেকোনো Android 7.0 – 15+ ফোনে সরাসরি ইনস্টল করার জন্য সাইনড রিলিজ APK।
+                    যেকোনো Android 7.0 – 15+ ফোনে সরাসরি ইনস্টল করার জন্য সাইনড রিলিজ APK ({info?.apk?.filename || `voxa-v${info?.versionName || '1.5.0'}-android.apk`})।
                   </p>
                 </div>
                 <button
@@ -283,7 +283,7 @@ export const AndroidBuildModal: React.FC<AndroidBuildModalProps> = ({ onClose })
                     {downloadingType === 'apk'
                       ? 'Downloading .APK...'
                       : status?.apkReady
-                      ? 'Download .APK'
+                      ? `Download .APK (v${info?.versionName || '1.5.0'})`
                       : 'APK Building...'}
                   </span>
                 </button>
@@ -295,14 +295,14 @@ export const AndroidBuildModal: React.FC<AndroidBuildModalProps> = ({ onClose })
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-sm text-slate-900 dark:text-white">
                       <Package className="w-4 h-4 text-blue-600" />
-                      Play Store .AAB
+                      Play Store .AAB (v{info?.versionName || '1.5.0'})
                     </span>
                     <span className="text-[11px] font-mono text-slate-500">
                       {formatBytes(info?.aab?.sizeBytes)}
                     </span>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Google Play Console-এ সরাসরি আপলোড করার জন্য সাইনড App Bundle (targetSdk 35)।
+                    Google Play Console-এ সরাসরি আপলোড করার জন্য সাইনড App Bundle ({info?.aab?.filename || `voxa-v${info?.versionName || '1.5.0'}-playstore.aab`})।
                   </p>
                 </div>
                 <button
@@ -316,7 +316,7 @@ export const AndroidBuildModal: React.FC<AndroidBuildModalProps> = ({ onClose })
                     {downloadingType === 'aab'
                       ? 'Downloading .AAB...'
                       : status?.aabReady
-                      ? 'Download .AAB (Play Store)'
+                      ? `Download .AAB (v${info?.versionName || '1.5.0'})`
                       : 'AAB Building...'}
                   </span>
                 </button>

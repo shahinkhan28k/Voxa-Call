@@ -8,15 +8,19 @@ const ANDROID_DIR = path.resolve(ROOT, 'android-source');
 const ASSETS_WWW_DIR = path.resolve(ANDROID_DIR, 'app', 'src', 'main', 'assets', 'www');
 const DIST_DIR = path.resolve(ROOT, 'dist');
 const RELEASES_DIR = path.resolve(ROOT, 'android-releases');
+const PARTS_DIR = path.resolve(RELEASES_DIR, 'parts');
 const DATA_DIR = path.resolve(ROOT, '.data');
 const KEYSTORE_PATH = path.resolve(DATA_DIR, 'voxa-android-signing-release.jks');
 const PASS_PATH = path.resolve(DATA_DIR, 'voxa-android-signing-pass.txt');
 const BUILD_INFO_PATH = path.resolve(RELEASES_DIR, 'build-info.json');
 const VERSION_PROPS_PATH = path.resolve(ANDROID_DIR, 'version.properties');
+const TWA_MANIFEST_PATH = path.resolve(ANDROID_DIR, 'twa-manifest.json');
 const KEYSTORE_PROPS_PATH = path.resolve(ANDROID_DIR, 'keystore.properties');
 const LOCAL_PROPS_PATH = path.resolve(ANDROID_DIR, 'local.properties');
 const ASSETLINKS_PATH = path.resolve(ROOT, 'public', '.well-known', 'assetlinks.json');
 
+const CHUNK_SIZE_BYTES = 1_700_000;
+const BASE_VERSION_CODE_1_5 = 25;
 const force = process.argv.includes('--force');
 
 function findTool(candidates) {
@@ -90,22 +94,22 @@ function computeWebsiteFingerprint() {
 }
 
 function readVersionProps() {
-  const result = { versionCode: 20, versionName: '1.4.0', websiteHash: '' };
+  const result = { versionCode: BASE_VERSION_CODE_1_5, versionName: '1.5.0', websiteHash: '' };
   if (!fs.existsSync(VERSION_PROPS_PATH)) return result;
   const lines = fs.readFileSync(VERSION_PROPS_PATH, 'utf8').split(/\r?\n/);
   for (const line of lines) {
     const [k, v] = line.split('=');
     if (!k || v === undefined) continue;
-    if (k.trim() === 'VERSION_CODE') result.versionCode = Number(v.trim()) || 20;
-    if (k.trim() === 'VERSION_NAME') result.versionName = v.trim() || '1.4.0';
+    if (k.trim() === 'VERSION_CODE') result.versionCode = Number(v.trim()) || BASE_VERSION_CODE_1_5;
+    if (k.trim() === 'VERSION_NAME') result.versionName = v.trim() || '1.5.0';
     if (k.trim() === 'WEBSITE_HASH') result.websiteHash = v.trim();
   }
   return result;
 }
 
 function syncDistToAssets() {
-  if (!fs.existsSync(path.resolve(DIST_DIR, 'index.html'))) {
-    console.log('[build-android] dist/ missing — building web bundle first...');
+  if (force || !fs.existsSync(path.resolve(DIST_DIR, 'index.html'))) {
+    console.log('[build-android] Building fresh web bundle (vite build)...');
     execFileSync(path.resolve(ROOT, 'node_modules', '.bin', 'vite'), ['build'], {
       cwd: ROOT,
       stdio: 'inherit',
@@ -221,6 +225,31 @@ function sha256File(filePath) {
   return hash.digest('hex');
 }
 
+function splitBinaryIntoParts(sourcePath, prefix) {
+  const data = fs.readFileSync(sourcePath);
+  const parts = [];
+  for (let offset = 0, index = 0; offset < data.length; offset += CHUNK_SIZE_BYTES, index += 1) {
+    const chunk = data.subarray(offset, Math.min(offset + CHUNK_SIZE_BYTES, data.length));
+    const partName = `${prefix}.part.${String(index).padStart(3, '0')}`;
+    fs.writeFileSync(path.resolve(PARTS_DIR, partName), chunk);
+    parts.push(partName);
+  }
+  return parts;
+}
+
+function syncTwaManifestVersion(versionCode, versionName) {
+  if (!fs.existsSync(TWA_MANIFEST_PATH)) return;
+  try {
+    const raw = JSON.parse(fs.readFileSync(TWA_MANIFEST_PATH, 'utf8'));
+    raw.appVersionCode = versionCode;
+    raw.appVersionName = versionName;
+    raw.appVersion = versionName;
+    fs.writeFileSync(TWA_MANIFEST_PATH, JSON.stringify(raw, null, 2) + '\n', 'utf8');
+  } catch {
+    // Non-fatal if manifest is unreadable
+  }
+}
+
 function main() {
   if (process.env.VOXA_SKIP_ANDROID_POSTBUILD === '1') {
     process.exit(0);
@@ -251,6 +280,8 @@ function main() {
     prevInfo.websiteHash === websiteHash &&
     fs.existsSync(apkOut) &&
     fs.existsSync(aabOut) &&
+    sha256File(apkOut) === prevInfo.apk?.sha256 &&
+    sha256File(aabOut) === prevInfo.aab?.sha256 &&
     fs.statSync(apkOut).size > 100_000 &&
     fs.statSync(aabOut).size > 100_000
   ) {
@@ -273,17 +304,20 @@ function main() {
     syncDistToAssets();
 
     const ver = readVersionProps();
-    const nextVersionCode = prevInfo
-      ? Math.max(ver.versionCode, Number(prevInfo.versionCode || 20)) + 1
-      : ver.versionCode;
-    const patchVer = Math.max(0, nextVersionCode - 20);
-    const nextVersionName = `1.4.${patchVer}`;
+    const prevCode = Number(prevInfo?.versionCode || 0);
+    const nextVersionCode =
+      prevCode >= ver.versionCode
+        ? Math.max(prevCode + 1, BASE_VERSION_CODE_1_5)
+        : Math.max(ver.versionCode, BASE_VERSION_CODE_1_5);
+    const patchVer = Math.max(0, nextVersionCode - BASE_VERSION_CODE_1_5);
+    const nextVersionName = `1.5.${patchVer}`;
 
     fs.writeFileSync(
       VERSION_PROPS_PATH,
       `VERSION_CODE=${nextVersionCode}\nVERSION_NAME=${nextVersionName}\nWEBSITE_HASH=${websiteHash}\n`,
       'utf8'
     );
+    syncTwaManifestVersion(nextVersionCode, nextVersionName);
 
     const { pass, sha256: certSha256 } = ensureKeystore(toolchain.javaHome);
 
@@ -326,6 +360,11 @@ function main() {
     fs.copyFileSync(builtApk, apkOut);
     fs.copyFileSync(builtAab, aabOut);
 
+    fs.rmSync(PARTS_DIR, { recursive: true, force: true });
+    fs.mkdirSync(PARTS_DIR, { recursive: true });
+    const apkParts = splitBinaryIntoParts(apkOut, 'apk');
+    const aabParts = splitBinaryIntoParts(aabOut, 'aab');
+
     const info = {
       appName: 'Voxa',
       packageName: 'com.claro.app',
@@ -342,16 +381,20 @@ function main() {
         filename: `voxa-v${nextVersionName}-android.apk`,
         sizeBytes: fs.statSync(apkOut).size,
         sha256: sha256File(apkOut),
+        parts: apkParts,
       },
       aab: {
         filename: `voxa-v${nextVersionName}-playstore.aab`,
         sizeBytes: fs.statSync(aabOut).size,
         sha256: sha256File(aabOut),
+        parts: aabParts,
       },
     };
 
     fs.writeFileSync(BUILD_INFO_PATH, JSON.stringify(info, null, 2) + '\n', 'utf8');
-    console.log(`[build-android] Built APK (${info.apk.sizeBytes} B) & AAB (${info.aab.sizeBytes} B) successfully.`);
+    console.log(
+      `[build-android] Built v${nextVersionName} (${nextVersionCode}) — APK (${info.apk.sizeBytes} B, ${apkParts.length} parts) & AAB (${info.aab.sizeBytes} B, ${aabParts.length} parts).`
+    );
   } finally {
     fs.rmSync(lockPath, { force: true });
   }

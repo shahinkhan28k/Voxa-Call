@@ -1,13 +1,13 @@
 {
-  "name": "react-example",
+  "name": "voxa-call",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.5.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",
-    "postbuild": "node scripts/build-android.mjs",
+    "sync:android": "node scripts/build-android.mjs",
     "build:android": "node scripts/build-android.mjs --force",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",

@@ -614,6 +614,15 @@ function hasAndroidToolchain(): boolean {
   return fs.existsSync(sdk) && fs.existsSync(gradle) && fs.existsSync(javaHome);
 }
 
+const ANDROID_PARTS_DIR = path.resolve(ANDROID_RELEASES_DIR, 'parts');
+
+interface AndroidArtifactInfo {
+  filename: string;
+  sizeBytes: number;
+  sha256: string;
+  parts?: string[];
+}
+
 interface AndroidBuildInfo {
   appName: string;
   packageName: string;
@@ -626,8 +635,8 @@ interface AndroidBuildInfo {
   builtAt: string;
   signingCertSha256?: string;
   liveAppUrl: string;
-  apk?: { filename: string; sizeBytes: number; sha256: string };
-  aab?: { filename: string; sizeBytes: number; sha256: string };
+  apk?: AndroidArtifactInfo;
+  aab?: AndroidArtifactInfo;
 }
 
 function readAndroidBuildInfo(): AndroidBuildInfo | null {
@@ -637,6 +646,64 @@ function readAndroidBuildInfo(): AndroidBuildInfo | null {
   } catch {
     return null;
   }
+}
+
+function sha256Buffer(buf: Buffer): string {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function verifyOrReassembleArtifact(targetPath: string, meta?: AndroidArtifactInfo): boolean {
+  if (!meta?.sha256) {
+    return fs.existsSync(targetPath) && fs.statSync(targetPath).size > 100_000;
+  }
+
+  try {
+    if (fs.existsSync(targetPath)) {
+      const existingHash = sha256Buffer(fs.readFileSync(targetPath));
+      if (existingHash === meta.sha256) {
+        return true;
+      }
+    }
+
+    if (!Array.isArray(meta.parts) || meta.parts.length === 0 || !fs.existsSync(ANDROID_PARTS_DIR)) {
+      return false;
+    }
+
+    const buffers: Buffer[] = [];
+    for (const partName of meta.parts) {
+      if (!/^[a-z0-9.\-_]+$/i.test(partName)) return false;
+      const partPath = path.resolve(ANDROID_PARTS_DIR, partName);
+      if (!partPath.startsWith(ANDROID_PARTS_DIR + path.sep) || !fs.existsSync(partPath)) {
+        return false;
+      }
+      buffers.push(fs.readFileSync(partPath));
+    }
+
+    const combined = Buffer.concat(buffers);
+    if (sha256Buffer(combined) !== meta.sha256) {
+      return false;
+    }
+
+    if (!fs.existsSync(ANDROID_RELEASES_DIR)) {
+      fs.mkdirSync(ANDROID_RELEASES_DIR, { recursive: true });
+    }
+    const tempPath = `${targetPath}.tmp`;
+    fs.writeFileSync(tempPath, combined);
+    fs.renameSync(tempPath, targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ensureAndroidReleaseBinaries(): AndroidBuildInfo | null {
+  const info = readAndroidBuildInfo();
+  if (!info) return null;
+  const apkPath = path.resolve(ANDROID_RELEASES_DIR, 'voxa-release.apk');
+  const aabPath = path.resolve(ANDROID_RELEASES_DIR, 'voxa-release.aab');
+  verifyOrReassembleArtifact(apkPath, info.apk);
+  verifyOrReassembleArtifact(aabPath, info.aab);
+  return info;
 }
 
 let androidBuildInProgress: Promise<{ ok: boolean; error?: string }> | null = null;
@@ -670,11 +737,11 @@ app.get('/api/android/status', async (req, res) => {
     return;
   }
 
+  const info = ensureAndroidReleaseBinaries();
   const apkPath = path.resolve(ANDROID_RELEASES_DIR, 'voxa-release.apk');
   const aabPath = path.resolve(ANDROID_RELEASES_DIR, 'voxa-release.aab');
-  const info = readAndroidBuildInfo();
-  const apkReady = fs.existsSync(apkPath) && fs.statSync(apkPath).size > 100_000;
-  const aabReady = fs.existsSync(aabPath) && fs.statSync(aabPath).size > 100_000;
+  const apkReady = verifyOrReassembleArtifact(apkPath, info?.apk);
+  const aabReady = verifyOrReassembleArtifact(aabPath, info?.aab);
   const isPrimaryAdmin = Boolean(user.email === ADMIN_EMAIL && user.emailVerified);
   const isAdmin = isPrimaryAdmin || (await isDelegatedFirestoreAdmin(user.uid, token));
 
@@ -719,13 +786,13 @@ app.get('/api/download-android/apk', async (req, res) => {
     return;
   }
 
+  const info = ensureAndroidReleaseBinaries();
   const apkPath = path.resolve(ANDROID_RELEASES_DIR, 'voxa-release.apk');
-  if (!fs.existsSync(apkPath)) {
+  if (!verifyOrReassembleArtifact(apkPath, info?.apk) || !fs.existsSync(apkPath)) {
     res.status(404).json({ error: 'APK build not ready yet' });
     return;
   }
 
-  const info = readAndroidBuildInfo();
   const filename = info?.apk?.filename || 'voxa-release.apk';
   const stat = fs.statSync(apkPath);
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
@@ -744,13 +811,13 @@ app.get('/api/download-android/aab', async (req, res) => {
     return;
   }
 
+  const info = ensureAndroidReleaseBinaries();
   const aabPath = path.resolve(ANDROID_RELEASES_DIR, 'voxa-release.aab');
-  if (!fs.existsSync(aabPath)) {
+  if (!verifyOrReassembleArtifact(aabPath, info?.aab) || !fs.existsSync(aabPath)) {
     res.status(404).json({ error: 'AAB build not ready yet' });
     return;
   }
 
-  const info = readAndroidBuildInfo();
   const filename = info?.aab?.filename || 'voxa-playstore.aab';
   const stat = fs.statSync(aabPath);
   res.setHeader('Content-Type', 'application/octet-stream');
@@ -769,15 +836,15 @@ app.get('/api/android-source', async (req, res) => {
     return;
   }
   const fbConfig = loadFirebaseConfig();
-  const info = readAndroidBuildInfo();
+  const info = ensureAndroidReleaseBinaries();
   const files = collectAndroidFiles(ANDROID_SOURCE_DIR, ANDROID_SOURCE_DIR);
   res.json({
     files,
     meta: {
       appName: 'Voxa',
       packageName: 'com.claro.app',
-      versionName: info?.versionName || '1.4.0',
-      versionCode: info?.versionCode || 20,
+      versionName: info?.versionName || '1.5.0',
+      versionCode: info?.versionCode || 25,
       minSdk: 24,
       targetSdk: 35,
       androidRange: 'Android 7.0 (API 24) – Android 15+ (API 35)',
@@ -1063,6 +1130,7 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Voxa server running on http://0.0.0.0:${PORT}`);
+    ensureAndroidReleaseBinaries();
     if (hasAndroidToolchain()) {
       void runAndroidBuild(false);
     }
